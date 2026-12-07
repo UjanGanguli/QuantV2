@@ -8,9 +8,11 @@
 ╚══════════════════════════════════════════════════════════════════╝
 """
 
+import hashlib
 import json
 import logging
-from typing import Dict
+from datetime import date, timedelta
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -263,35 +265,59 @@ st.markdown("""
 # DATA LAYER
 # ══════════════════════════════════════════════════════════════════
 
+REQUIRED_OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
+
+
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_data(ticker: str, period: str = "5y", auto_adjust: bool = True) -> pd.DataFrame:
+def fetch_data(
+    ticker: str,
+    period: str = "5y",
+    auto_adjust: bool = True,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> pd.DataFrame:
     """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
-    df = yf.download(ticker, period=period, interval="1d", auto_adjust=auto_adjust, progress=False)
+    dl_kwargs = dict(interval="1d", auto_adjust=auto_adjust, progress=False)
+    if start_date and end_date:
+        dl_kwargs["start"] = start_date
+        dl_kwargs["end"] = end_date
+    else:
+        dl_kwargs["period"] = period
+
+    df = yf.download(ticker, **dl_kwargs)
     if df.empty:
         return pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
-    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+    missing = [c for c in REQUIRED_OHLCV_COLS if c not in df.columns]
+    if missing:
+        logger.warning("Incomplete OHLCV columns for %s (missing %s)", ticker, missing)
+        return pd.DataFrame()
+    df = df[REQUIRED_OHLCV_COLS].dropna().copy()
     return df
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_multi(tickers: list, period: str = "5y") -> Dict[str, pd.DataFrame]:
+def fetch_multi(
+    tickers: list,
+    period: str = "5y",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, pd.DataFrame]:
     """Fetch OHLCV data for multiple tickers in a concurrent batch with per-ticker fallback."""
     data: Dict[str, pd.DataFrame] = {}
     if not tickers:
         return data
 
+    dl_kwargs = dict(interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
+    if start_date and end_date:
+        dl_kwargs["start"] = start_date
+        dl_kwargs["end"] = end_date
+    else:
+        dl_kwargs["period"] = period
+
     try:
-        batch = yf.download(
-            tickers,
-            period=period,
-            interval="1d",
-            group_by="ticker",
-            auto_adjust=True,
-            threads=True,
-            progress=False,
-        )
+        batch = yf.download(tickers, **dl_kwargs)
     except Exception as exc:
         logger.warning("Batch yfinance download failed; falling back to per-ticker fetch: %s", exc)
         batch = pd.DataFrame()
@@ -300,14 +326,21 @@ def fetch_multi(tickers: list, period: str = "5y") -> Dict[str, pd.DataFrame]:
         top_level = set(batch.columns.get_level_values(0))
         for t in tickers:
             if t in top_level:
-                sub = batch[t][["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
-                if len(sub) > 100:
-                    data[t] = sub
+                try:
+                    t_frame = batch[t]
+                    if not all(col in t_frame.columns for col in REQUIRED_OHLCV_COLS):
+                        logger.warning("Batch frame for %s missing required OHLCV columns; falling back.", t)
+                        continue
+                    sub = t_frame[REQUIRED_OHLCV_COLS].dropna().copy()
+                    if len(sub) > 100:
+                        data[t] = sub
+                except Exception as exc:
+                    logger.warning("Failed extracting batch OHLCV for %s: %s", t, exc)
 
     # Fallback for any missing ticker
     for t in tickers:
         if t not in data:
-            df = fetch_data(t, period)
+            df = fetch_data(t, period, start_date=start_date, end_date=end_date)
             if not df.empty and len(df) > 100:
                 data[t] = df
     return data
@@ -789,18 +822,228 @@ def render_metric_card(label, value, css_class=""):
     """
 
 
+def _clamp_int(val: float, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(round(float(val)))))
+
+
+def _clamp_float(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(val)))
+
+
+def _on_universe_preset_change():
+    preset_name = st.session_state.get("w_universe_preset")
+    if preset_name in UNIVERSE_PRESETS:
+        st.session_state["w_selected_universe"] = list(UNIVERSE_PRESETS[preset_name])
+
+
+def sync_preset_to_session_state(preset: dict) -> None:
+    """Sync validated preset fields into Streamlit sidebar widget state before rendering."""
+    if not isinstance(preset, dict):
+        return
+
+    if preset.get("mode") in ("Single Stock", "Cross-Sectional"):
+        st.session_state["w_mode"] = preset["mode"]
+    if "selected_ticker" in preset:
+        t = str(preset["selected_ticker"])
+        if t in STOCK_UNIVERSE:
+            st.session_state["w_selected_ticker"] = t
+            st.session_state["w_custom_ticker"] = ""
+        elif t:
+            st.session_state["w_custom_ticker"] = t
+    if preset.get("benchmark_choice") in ("Buy & Hold (Stock)", "Nifty 50 (^NSEI)"):
+        st.session_state["w_benchmark_choice"] = preset["benchmark_choice"]
+    if preset.get("universe_preset") in UNIVERSE_PRESETS:
+        st.session_state["w_universe_preset"] = preset["universe_preset"]
+        if "cs_universe_tickers" not in preset:
+            st.session_state["w_selected_universe"] = list(UNIVERSE_PRESETS[preset["universe_preset"]])
+    if isinstance(preset.get("cs_universe_tickers"), list):
+        raw_list = [normalize_nse_ticker(str(x)) for x in preset["cs_universe_tickers"]]
+        raw_list = [x for x in raw_list if x]
+        st.session_state["w_selected_universe"] = [x for x in raw_list if x in STOCK_UNIVERSE]
+        st.session_state["w_extra_universe"] = ", ".join(x for x in raw_list if x not in STOCK_UNIVERSE)
+    if "top_n" in preset:
+        st.session_state["w_top_n"] = _clamp_int(preset["top_n"], 3, 10)
+    if preset.get("port_method") in ("inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"):
+        st.session_state["w_port_method"] = preset["port_method"]
+    if "max_sector_pct" in preset:
+        val = float(preset["max_sector_pct"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_max_sector_pct_num"] = _clamp_int(round(pct / 5.0) * 5, 25, 100)
+    if "rank_buffer" in preset:
+        st.session_state["w_rank_buffer"] = _clamp_int(preset["rank_buffer"], 0, 5)
+    if "run_long_short" in preset:
+        st.session_state["w_run_long_short"] = bool(preset["run_long_short"])
+    if "bottom_n" in preset:
+        st.session_state["w_bottom_n"] = _clamp_int(preset["bottom_n"], 3, 10)
+    if "rebal_freq" in preset:
+        st.session_state["w_rebal_freq"] = _clamp_int(preset["rebal_freq"], 5, 60)
+    if "run_ic" in preset:
+        st.session_state["w_run_ic"] = bool(preset["run_ic"])
+    if preset.get("period") in ("1y", "2y", "5y"):
+        st.session_state["w_period"] = preset["period"]
+    if "use_custom_dates" in preset:
+        st.session_state["w_use_custom_dates"] = bool(preset["use_custom_dates"])
+    if preset.get("start_date"):
+        try:
+            st.session_state["w_start_date"] = date.fromisoformat(str(preset["start_date"]))
+        except ValueError:
+            pass
+    if preset.get("end_date"):
+        try:
+            st.session_state["w_end_date"] = date.fromisoformat(str(preset["end_date"]))
+        except ValueError:
+            pass
+    if "ma_fast" in preset:
+        st.session_state["w_ma_fast"] = _clamp_int(preset["ma_fast"], 5, 50)
+    if "ma_slow" in preset:
+        st.session_state["w_ma_slow"] = _clamp_int(preset["ma_slow"], 20, 200)
+    if "wt_mom" in preset:
+        st.session_state["w_wt_mom"] = _clamp_float(preset["wt_mom"], 0.0, 2.0)
+    if "wt_mr" in preset:
+        st.session_state["w_wt_mr"] = _clamp_float(preset["wt_mr"], 0.0, 2.0)
+    if "wt_vol" in preset:
+        st.session_state["w_wt_vol"] = _clamp_float(preset["wt_vol"], 0.0, 2.0)
+    if "use_vol_sizing" in preset:
+        st.session_state["w_use_vol_sizing"] = bool(preset["use_vol_sizing"])
+    if "target_vol" in preset:
+        val = float(preset["target_vol"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_target_vol_pct"] = _clamp_int(pct, 5, 30)
+    if "max_position" in preset:
+        val = float(preset["max_position"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_max_position_pct"] = _clamp_int(round(pct / 5.0) * 5, 20, 100)
+    if "regime_aware" in preset:
+        st.session_state["w_regime_aware"] = bool(preset["regime_aware"])
+    if "quality_filter" in preset:
+        st.session_state["w_quality_filter"] = bool(preset["quality_filter"])
+    if "initial_capital" in preset:
+        st.session_state["w_initial_capital"] = max(1000, int(round(float(preset["initial_capital"]))))
+    if "slippage" in preset:
+        st.session_state["w_slippage"] = max(0, int(preset["slippage"]))
+    if "commission" in preset:
+        st.session_state["w_commission"] = max(0, int(preset["commission"]))
+    if preset.get("execution_timing") in ("next_open", "next_close", "same_close"):
+        st.session_state["w_execution_timing"] = preset["execution_timing"]
+    if "include_nse_charges" in preset:
+        st.session_state["w_include_nse_charges"] = bool(preset["include_nse_charges"])
+    if "integer_shares" in preset:
+        st.session_state["w_integer_shares"] = bool(preset["integer_shares"])
+    if "risk_free_rate" in preset:
+        val = float(preset["risk_free_rate"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_risk_free_rate_pct"] = _clamp_float(round(pct * 2.0) / 2.0, 0.0, 10.0)
+    if "use_wilder_rsi" in preset:
+        st.session_state["w_use_wilder_rsi"] = bool(preset["use_wilder_rsi"])
+    if "check_intraday_stops" in preset:
+        st.session_state["w_check_intraday_stops"] = bool(preset["check_intraday_stops"])
+    if "atr_stop_mult" in preset:
+        st.session_state["w_atr_stop_mult"] = _clamp_float(preset["atr_stop_mult"], 0.0, 6.0)
+    if "trailing_stop_pct" in preset:
+        val = float(preset["trailing_stop_pct"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_trailing_stop_pct"] = _clamp_int(pct, 0, 25)
+    if "min_hold_days" in preset:
+        st.session_state["w_min_hold_days"] = _clamp_int(preset["min_hold_days"], 0, 60)
+    if "max_hold_days" in preset:
+        st.session_state["w_max_hold_days"] = _clamp_int(preset["max_hold_days"], 0, 252)
+    if "exit_mc_threshold" in preset:
+        st.session_state["w_exit_mc_threshold"] = _clamp_float(preset["exit_mc_threshold"], 0.90, 1.10)
+    if "rsi_exit" in preset:
+        st.session_state["w_rsi_exit"] = _clamp_int(preset["rsi_exit"], 50, 95)
+    if "mc_exit_horizon" in preset:
+        st.session_state["w_mc_exit_horizon"] = _clamp_int(preset["mc_exit_horizon"], 1, 30)
+    if "mc_exit_sims" in preset:
+        st.session_state["w_mc_exit_sims"] = _clamp_int(preset["mc_exit_sims"], 100, 2000)
+    if "lookback" in preset:
+        st.session_state["w_lookback"] = _clamp_int(preset["lookback"], 20, 120)
+    if "random_seed" in preset:
+        st.session_state["w_random_seed"] = _clamp_int(preset["random_seed"], 0, 99999)
+    if "run_wf" in preset:
+        st.session_state["w_run_wf"] = bool(preset["run_wf"])
+    if "wf_folds" in preset:
+        st.session_state["w_wf_folds"] = _clamp_int(preset["wf_folds"], 3, 8)
+    if "run_sig_test" in preset:
+        st.session_state["w_run_sig_test"] = bool(preset["run_sig_test"])
+
+
+def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
+    """Apply loaded preset overrides cleanly across both Single-Stock and Cross-Sectional modes."""
+    if not isinstance(preset, dict):
+        return params
+    out = dict(params)
+    for key, caster in (
+        ("ma_fast", int),
+        ("ma_slow", int),
+        ("wt_mom", float),
+        ("wt_mr", float),
+        ("wt_vol", float),
+        ("use_vol_sizing", bool),
+        ("target_vol", float),
+        ("max_position", float),
+        ("regime_aware", bool),
+        ("quality_filter", bool),
+        ("initial_capital", float),
+        ("slippage", int),
+        ("commission", int),
+        ("execution_timing", str),
+        ("include_nse_charges", bool),
+        ("integer_shares", bool),
+        ("risk_free_rate", float),
+        ("use_wilder_rsi", bool),
+        ("check_intraday_stops", bool),
+        ("atr_stop_mult", float),
+        ("trailing_stop_pct", float),
+        ("min_hold_days", int),
+        ("max_hold_days", int),
+        ("exit_mc_threshold", float),
+        ("rsi_exit", float),
+        ("mc_exit_horizon", int),
+        ("mc_exit_sims", int),
+        ("lookback", int),
+        ("random_seed", int),
+        ("top_n", int),
+        ("port_method", str),
+        ("max_sector_pct", float),
+        ("rank_buffer", int),
+        ("run_long_short", bool),
+        ("bottom_n", int),
+        ("rebal_freq", int),
+        ("run_ic", bool),
+        ("period", str),
+        ("wf_folds", int),
+    ):
+        if key in preset and preset[key] is not None:
+            out[key] = caster(preset[key])
+    if isinstance(preset.get("cs_universe_tickers"), list):
+        cleaned = [normalize_nse_ticker(str(t)) for t in preset["cs_universe_tickers"]]
+        cleaned = [t for t in cleaned if t]
+        if cleaned:
+            out["cs_universe_tickers"] = list(dict.fromkeys(cleaned))
+    if preset.get("selected_ticker"):
+        out["selected_ticker"] = normalize_nse_ticker(str(preset["selected_ticker"]))
+    if preset.get("use_custom_dates") and preset.get("start_date") and preset.get("end_date"):
+        out["start_date"] = str(preset["start_date"])
+        out["end_date"] = str(preset["end_date"])
+    return out
+
+
 # ══════════════════════════════════════════════════════════════════
 # MAIN APP
 # ══════════════════════════════════════════════════════════════════
 
 def main():
+    pending_preset = st.session_state.pop("_pending_preset_v2", None)
+    if isinstance(pending_preset, dict):
+        sync_preset_to_session_state(pending_preset)
+
     # ── SIDEBAR ──
     with st.sidebar:
         st.markdown('<div class="main-header">QuantEngine v2</div>', unsafe_allow_html=True)
         st.markdown('<div class="sub-header">production-grade strategy lab</div>', unsafe_allow_html=True)
         st.markdown("---")
 
-        mode = st.radio("Mode", ["Single Stock", "Cross-Sectional"], horizontal=True)
+        mode = st.radio("Mode", ["Single Stock", "Cross-Sectional"], horizontal=True, key="w_mode")
 
         if mode == "Single Stock":
             st.markdown("##### Select Stock")
@@ -808,10 +1051,12 @@ def main():
                 "Ticker", options=list(STOCK_UNIVERSE.keys()),
                 format_func=lambda x: f"{STOCK_UNIVERSE[x]}  ({x.replace('.NS','')})",
                 label_visibility="collapsed",
+                key="w_selected_ticker",
             )
             custom_ticker_raw = st.text_input(
                 "Or enter custom NSE symbol",
                 placeholder="e.g. HCLTECH or ZOMATO.NS",
+                key="w_custom_ticker",
             )
             custom_ticker = normalize_nse_ticker(custom_ticker_raw)
             if custom_ticker:
@@ -819,117 +1064,183 @@ def main():
             benchmark_choice = st.selectbox(
                 "Benchmark",
                 options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
+                key="w_benchmark_choice",
             )
+            universe_preset = st.session_state.get("w_universe_preset", list(UNIVERSE_PRESETS.keys())[0])
+            cs_universe_tickers = list(st.session_state.get("w_selected_universe", UNIVERSE_PRESETS[universe_preset]))
+            top_n = int(st.session_state.get("w_top_n", 5))
+            port_method = st.session_state.get("w_port_method", "inverse_vol")
+            max_sector_pct = st.session_state.get("w_max_sector_pct_num", 50) / 100.0
+            rank_buffer = int(st.session_state.get("w_rank_buffer", 2))
+            run_long_short = bool(st.session_state.get("w_run_long_short", True))
+            bottom_n = int(st.session_state.get("w_bottom_n", 5))
+            rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
+            run_ic = bool(st.session_state.get("w_run_ic", True))
         else:
             st.markdown("##### Portfolio Settings")
-            universe_preset = st.selectbox("Universe Preset", options=list(UNIVERSE_PRESETS.keys()))
+            universe_preset = st.selectbox(
+                "Universe Preset",
+                options=list(UNIVERSE_PRESETS.keys()),
+                key="w_universe_preset",
+                on_change=_on_universe_preset_change,
+            )
             selected_universe = st.multiselect(
                 "Universe Tickers",
                 options=list(STOCK_UNIVERSE.keys()),
                 default=UNIVERSE_PRESETS[universe_preset],
                 format_func=lambda x: x.replace(".NS", ""),
+                key="w_selected_universe",
             )
             extra_universe_raw = st.text_input(
                 "Extra NSE tickers (comma-separated)",
                 placeholder="e.g. HCLTECH, TRENT.NS",
+                key="w_extra_universe",
             )
             extra_universe = [
                 normalize_nse_ticker(sym) for sym in extra_universe_raw.split(",") if normalize_nse_ticker(sym)
             ]
             cs_universe_tickers = list(dict.fromkeys(selected_universe + extra_universe))
-            top_n = st.slider("Top N Stocks", 3, 10, 5)
+            top_n = st.slider("Top N Stocks", 3, 10, 5, key="w_top_n")
             port_method = st.selectbox(
                 "Weighting Method",
                 ["inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"],
+                key="w_port_method",
             )
-            max_sector_pct = st.slider("Max Sector Weight (%)", 25, 100, 50, 5) / 100.0
-            rank_buffer = st.slider("Rank Hysteresis Buffer", 0, 5, 2)
-            run_long_short = st.toggle("Long-Short Backtest", value=True)
+            max_sector_pct = st.slider("Max Sector Weight (%)", 25, 100, 50, 5, key="w_max_sector_pct_num") / 100.0
+            rank_buffer = st.slider("Rank Hysteresis Buffer", 0, 5, 2, key="w_rank_buffer")
+            run_long_short = st.toggle("Long-Short Backtest", value=True, key="w_run_long_short")
             if run_long_short:
-                bottom_n = st.slider("Short Bottom N", 3, 10, 5)
-                rebal_freq = st.slider("Rebalance Frequency (days)", 5, 60, 20)
+                bottom_n = st.slider("Short Bottom N", 3, 10, 5, key="w_bottom_n")
+                rebal_freq = st.slider("Rebalance Frequency (days)", 5, 60, 20, key="w_rebal_freq")
             else:
-                bottom_n = 5
-                rebal_freq = 20
-            run_ic = st.toggle("Information Coefficient Analysis", value=True)
+                bottom_n = int(st.session_state.get("w_bottom_n", 5))
+                rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
+            run_ic = st.toggle("Information Coefficient Analysis", value=True, key="w_run_ic")
+            selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
+            benchmark_choice = st.session_state.get("w_benchmark_choice", "Buy & Hold (Stock)")
 
         st.markdown("##### Data Period")
-        period = st.select_slider("Period", options=["1y", "2y", "5y"], value="5y", label_visibility="collapsed")
+        use_custom_dates = st.toggle("Custom Date Range", value=False, key="w_use_custom_dates")
+        if use_custom_dates:
+            default_end = date.today()
+            default_start = default_end - timedelta(days=365 * 3)
+            dcol1, dcol2 = st.columns(2)
+            with dcol1:
+                start_dt = st.date_input("Start Date", value=default_start, key="w_start_date")
+            with dcol2:
+                end_dt = st.date_input("End Date", value=default_end, key="w_end_date")
+            start_date_str = start_dt.isoformat()
+            end_date_str = end_dt.isoformat()
+            period = st.session_state.get("w_period", "5y")
+            if start_dt >= end_dt:
+                st.warning("Start Date must be earlier than End Date.")
+        else:
+            start_date_str = None
+            end_date_str = None
+            period = st.select_slider(
+                "Period", options=["1y", "2y", "5y"], value="5y",
+                label_visibility="collapsed", key="w_period",
+            )
 
         st.markdown("---")
         st.markdown("##### Strategy Parameters")
 
         col_a, col_b = st.columns(2)
         with col_a:
-            ma_fast = st.number_input("Fast MA", min_value=5, max_value=50, value=20, step=5)
+            ma_fast = st.number_input("Fast MA", min_value=5, max_value=50, value=20, step=5, key="w_ma_fast")
         with col_b:
-            ma_slow = st.number_input("Slow MA", min_value=20, max_value=200, value=50, step=10)
+            ma_slow = st.number_input("Slow MA", min_value=20, max_value=200, value=50, step=10, key="w_ma_slow")
 
         st.markdown("###### Factor Weights")
-        wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1)
-        wt_mr = st.slider("Mean Reversion", 0.0, 2.0, 1.0, 0.1)
-        wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1)
+        wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom")
+        wt_mr = st.slider("Mean Reversion", 0.0, 2.0, 1.0, 0.1, key="w_wt_mr")
+        wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol")
 
         st.markdown("---")
         st.markdown("##### Risk Management")
-        use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True)
+        use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
         if use_vol_sizing:
-            target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1) / 100
-            max_position = st.slider("Max Position (%)", 20, 100, 100, 5) / 100
+            target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
+            max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
         else:
-            target_vol = 0.15
+            target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
             max_position = 1.0
 
-        regime_aware = st.toggle("Regime-Aware Signals", value=True)
-        quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True)
+        regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
+        quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
 
         st.markdown("---")
         st.markdown("##### Execution & Costs")
-        initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000)
-        slippage = st.number_input("Base Slippage (bps)", value=5, step=1)
-        commission = st.number_input("Commission (bps)", value=10, step=1)
-        execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"])
-        include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False)
-        integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False)
-        risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5) / 100.0
+        initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
+        slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
+        commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
+        execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
+        include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
+        integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
+        risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
 
         with st.expander("Advanced Engine & Stop Settings"):
-            use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True)
-            check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True)
-            atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5)
-            trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1) / 100.0
-            min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1)
-            max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5)
-            exit_mc_threshold = st.number_input("MC Exit Threshold", min_value=0.90, max_value=1.10, value=1.005, step=0.005, format="%.3f")
-            rsi_exit = st.number_input("RSI Exit Level", min_value=50, max_value=95, value=70, step=5)
-            mc_exit_horizon = st.number_input("MC Exit Horizon (days)", min_value=1, max_value=30, value=5, step=1)
-            mc_exit_sims = st.number_input("MC Exit Simulations", min_value=100, max_value=2000, value=500, step=100)
-            lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10)
-            random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1)
+            use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True, key="w_use_wilder_rsi")
+            check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True, key="w_check_intraday_stops")
+            atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult")
+            trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1, key="w_trailing_stop_pct") / 100.0
+            min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1, key="w_min_hold_days")
+            max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5, key="w_max_hold_days")
+            exit_mc_threshold = st.number_input("MC Exit Threshold", min_value=0.90, max_value=1.10, value=1.005, step=0.005, format="%.3f", key="w_exit_mc_threshold")
+            rsi_exit = st.number_input("RSI Exit Level", min_value=50, max_value=95, value=70, step=5, key="w_rsi_exit")
+            mc_exit_horizon = st.number_input("MC Exit Horizon (days)", min_value=1, max_value=30, value=5, step=1, key="w_mc_exit_horizon")
+            mc_exit_sims = st.number_input("MC Exit Simulations", min_value=100, max_value=2000, value=500, step=100, key="w_mc_exit_sims")
+            lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10, key="w_lookback")
+            random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1, key="w_random_seed")
 
         st.markdown("---")
         st.markdown("##### Validation")
-        run_wf = st.toggle("Walk-Forward Validation", value=False)
+        run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
         if run_wf:
-            wf_folds = st.slider("Number of Folds", 3, 8, 5)
+            wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
         else:
-            wf_folds = 5
+            wf_folds = int(st.session_state.get("w_wf_folds", 5))
 
-        run_sig_test = st.toggle("Statistical Significance Tests", value=True)
+        run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
 
         st.markdown("---")
         with st.expander("Strategy Preset (JSON)"):
             uploaded_preset = st.file_uploader("Load Preset JSON", type=["json"], key="preset_upload")
             if uploaded_preset is not None:
-                try:
-                    loaded_cfg = json.loads(uploaded_preset.getvalue().decode("utf-8"))
-                    st.session_state["loaded_preset_v2"] = loaded_cfg
-                    st.success("Loaded preset JSON values (applied below).")
-                except Exception as exc:
-                    st.error(f"Invalid preset JSON: {exc}")
+                raw_bytes = uploaded_preset.getvalue()
+                upload_sig = f"{uploaded_preset.name}:{hashlib.sha256(raw_bytes).hexdigest()}"
+                if st.session_state.get("_last_uploaded_preset_sig") != upload_sig:
+                    try:
+                        loaded_cfg = json.loads(raw_bytes.decode("utf-8"))
+                        if not isinstance(loaded_cfg, dict):
+                            raise ValueError("Preset JSON must be an object.")
+                        st.session_state["_last_uploaded_preset_sig"] = upload_sig
+                        st.session_state["loaded_preset_v2"] = loaded_cfg
+                        st.session_state["_pending_preset_v2"] = loaded_cfg
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Invalid preset JSON: {exc}")
+            elif st.session_state.get("loaded_preset_v2"):
+                st.caption("Preset JSON loaded and synced to sidebar controls.")
 
             preset_payload = {
+                "mode": mode,
+                "selected_ticker": selected_ticker,
+                "benchmark_choice": benchmark_choice,
+                "universe_preset": universe_preset,
+                "cs_universe_tickers": cs_universe_tickers,
+                "top_n": int(top_n),
+                "port_method": port_method,
+                "max_sector_pct": float(max_sector_pct),
+                "rank_buffer": int(rank_buffer),
+                "run_long_short": bool(run_long_short),
+                "bottom_n": int(bottom_n),
+                "rebal_freq": int(rebal_freq),
+                "run_ic": bool(run_ic),
                 "period": period,
+                "use_custom_dates": bool(use_custom_dates),
+                "start_date": start_date_str,
+                "end_date": end_date_str,
                 "ma_fast": int(ma_fast),
                 "ma_slow": int(ma_slow),
                 "wt_mom": float(wt_mom),
@@ -953,6 +1264,15 @@ def main():
                 "trailing_stop_pct": float(trailing_stop_val),
                 "min_hold_days": int(min_hold_days),
                 "max_hold_days": int(max_hold_days_val),
+                "exit_mc_threshold": float(exit_mc_threshold),
+                "rsi_exit": int(rsi_exit),
+                "mc_exit_horizon": int(mc_exit_horizon),
+                "mc_exit_sims": int(mc_exit_sims),
+                "lookback": int(lookback),
+                "random_seed": int(random_seed),
+                "run_wf": bool(run_wf),
+                "wf_folds": int(wf_folds),
+                "run_sig_test": bool(run_sig_test),
             }
             st.download_button(
                 "Export Preset JSON",
@@ -994,46 +1314,83 @@ def main():
     # ══════════════════════════════════════════════════════════
     if mode == "Single Stock":
         if run_btn:
-            # Apply uploaded JSON preset overrides if present
-            preset = st.session_state.get("loaded_preset_v2")
-            if isinstance(preset, dict):
-                ma_fast = int(preset.get("ma_fast", ma_fast))
-                ma_slow = int(preset.get("ma_slow", ma_slow))
-                wt_mom = float(preset.get("wt_mom", wt_mom))
-                wt_mr = float(preset.get("wt_mr", wt_mr))
-                wt_vol = float(preset.get("wt_vol", wt_vol))
-                use_vol_sizing = bool(preset.get("use_vol_sizing", use_vol_sizing))
-                target_vol = float(preset.get("target_vol", target_vol))
-                max_position = float(preset.get("max_position", max_position))
-                regime_aware = bool(preset.get("regime_aware", regime_aware))
-                quality_filter = bool(preset.get("quality_filter", quality_filter))
-                initial_capital = float(preset.get("initial_capital", initial_capital))
-                slippage = int(preset.get("slippage", slippage))
-                commission = int(preset.get("commission", commission))
-                execution_timing = str(preset.get("execution_timing", execution_timing))
-                include_nse_charges = bool(preset.get("include_nse_charges", include_nse_charges))
-                integer_shares = bool(preset.get("integer_shares", integer_shares))
-                risk_free_rate = float(preset.get("risk_free_rate", risk_free_rate))
-                use_wilder_rsi = bool(preset.get("use_wilder_rsi", use_wilder_rsi))
-                check_intraday_stops = bool(preset.get("check_intraday_stops", check_intraday_stops))
-                atr_stop_mult_val = float(preset.get("atr_stop_mult", atr_stop_mult_val))
-                trailing_stop_val = float(preset.get("trailing_stop_pct", trailing_stop_val))
-                min_hold_days = int(preset.get("min_hold_days", min_hold_days))
-                max_hold_days_val = int(preset.get("max_hold_days", max_hold_days_val))
+            p = _apply_preset_overrides({
+                "selected_ticker": selected_ticker,
+                "period": period,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
+                "ma_fast": ma_fast,
+                "ma_slow": ma_slow,
+                "wt_mom": wt_mom,
+                "wt_mr": wt_mr,
+                "wt_vol": wt_vol,
+                "use_vol_sizing": use_vol_sizing,
+                "target_vol": target_vol,
+                "max_position": max_position,
+                "regime_aware": regime_aware,
+                "quality_filter": quality_filter,
+                "initial_capital": initial_capital,
+                "slippage": slippage,
+                "commission": commission,
+                "execution_timing": execution_timing,
+                "include_nse_charges": include_nse_charges,
+                "integer_shares": integer_shares,
+                "risk_free_rate": risk_free_rate,
+                "use_wilder_rsi": use_wilder_rsi,
+                "check_intraday_stops": check_intraday_stops,
+                "atr_stop_mult": atr_stop_mult_val,
+                "trailing_stop_pct": trailing_stop_val,
+                "min_hold_days": min_hold_days,
+                "max_hold_days": max_hold_days_val,
+                "exit_mc_threshold": exit_mc_threshold,
+                "rsi_exit": rsi_exit,
+                "mc_exit_horizon": mc_exit_horizon,
+                "mc_exit_sims": mc_exit_sims,
+                "lookback": lookback,
+                "random_seed": random_seed,
+            }, st.session_state.get("loaded_preset_v2"))
+
+            selected_ticker = p["selected_ticker"]
+            period = p["period"]
+            start_date_str = p["start_date"]
+            end_date_str = p["end_date"]
+            ma_fast = p["ma_fast"]
+            ma_slow = p["ma_slow"]
+            wt_mom = p["wt_mom"]
+            wt_mr = p["wt_mr"]
+            wt_vol = p["wt_vol"]
+            use_vol_sizing = p["use_vol_sizing"]
+            target_vol = p["target_vol"]
+            max_position = p["max_position"]
+            regime_aware = p["regime_aware"]
+            quality_filter = p["quality_filter"]
+            initial_capital = p["initial_capital"]
+            slippage = p["slippage"]
+            commission = p["commission"]
+            execution_timing = p["execution_timing"]
+            include_nse_charges = p["include_nse_charges"]
+            integer_shares = p["integer_shares"]
+            risk_free_rate = p["risk_free_rate"]
+            use_wilder_rsi = p["use_wilder_rsi"]
+            check_intraday_stops = p["check_intraday_stops"]
+            atr_stop_mult_val = p["atr_stop_mult"]
+            trailing_stop_val = p["trailing_stop_pct"]
+            min_hold_days = p["min_hold_days"]
+            max_hold_days_val = p["max_hold_days"]
 
             config = BacktestConfig(
                 initial_capital=initial_capital,
                 target_vol=target_vol,
                 max_position_pct=max_position,
-                exit_mc_threshold=float(exit_mc_threshold),
-                rsi_exit=float(rsi_exit),
+                exit_mc_threshold=float(p["exit_mc_threshold"]),
+                rsi_exit=float(p["rsi_exit"]),
                 base_slippage_bps=slippage,
                 commission_bps=commission,
                 use_vol_sizing=use_vol_sizing,
-                mc_exit_horizon=int(mc_exit_horizon),
-                mc_exit_sims=int(mc_exit_sims),
-                lookback=int(lookback),
-                random_seed=int(random_seed),
+                mc_exit_horizon=int(p["mc_exit_horizon"]),
+                mc_exit_sims=int(p["mc_exit_sims"]),
+                lookback=int(p["lookback"]),
+                random_seed=int(p["random_seed"]),
                 execution_timing=execution_timing,
                 include_nse_charges=include_nse_charges,
                 atr_stop_mult=float(atr_stop_mult_val) if atr_stop_mult_val > 0 else None,
@@ -1046,7 +1403,7 @@ def main():
 
             ticker_label = STOCK_UNIVERSE.get(selected_ticker, selected_ticker)
             with st.spinner(f"Fetching {ticker_label} data..."):
-                raw_df = fetch_data(selected_ticker, period)
+                raw_df = fetch_data(selected_ticker, period, start_date=start_date_str, end_date=end_date_str)
 
             if raw_df.empty:
                 st.error("Could not fetch data. Check your internet connection or try another ticker.")
@@ -1068,7 +1425,7 @@ def main():
             with st.spinner("Computing benchmark..."):
                 bench_series = None
                 if benchmark_choice == "Nifty 50 (^NSEI)":
-                    nifty_df = fetch_data(BENCHMARK_TICKER, period)
+                    nifty_df = fetch_data(BENCHMARK_TICKER, period, start_date=start_date_str, end_date=end_date_str)
                     if not nifty_df.empty:
                         common_idx = bt_result["equity"].index.intersection(nifty_df.index)
                         if len(common_idx) > 10:
@@ -1626,12 +1983,67 @@ def main():
     # ══════════════════════════════════════════════════════════
     elif mode == "Cross-Sectional":
         if run_btn:
+            p = _apply_preset_overrides({
+                "cs_universe_tickers": cs_universe_tickers,
+                "period": period,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
+                "top_n": top_n,
+                "port_method": port_method,
+                "max_sector_pct": max_sector_pct,
+                "rank_buffer": rank_buffer,
+                "run_long_short": run_long_short,
+                "bottom_n": bottom_n,
+                "rebal_freq": rebal_freq,
+                "run_ic": run_ic,
+                "ma_fast": ma_fast,
+                "ma_slow": ma_slow,
+                "wt_mom": wt_mom,
+                "wt_mr": wt_mr,
+                "wt_vol": wt_vol,
+                "regime_aware": regime_aware,
+                "quality_filter": quality_filter,
+                "initial_capital": initial_capital,
+                "slippage": slippage,
+                "commission": commission,
+                "risk_free_rate": risk_free_rate,
+                "use_wilder_rsi": use_wilder_rsi,
+            }, st.session_state.get("loaded_preset_v2"))
+
+            cs_universe_tickers = p["cs_universe_tickers"]
+            period = p["period"]
+            start_date_str = p["start_date"]
+            end_date_str = p["end_date"]
+            top_n = p["top_n"]
+            port_method = p["port_method"]
+            max_sector_pct = p["max_sector_pct"]
+            rank_buffer = p["rank_buffer"]
+            run_long_short = p["run_long_short"]
+            bottom_n = p["bottom_n"]
+            rebal_freq = p["rebal_freq"]
+            run_ic = p["run_ic"]
+            ma_fast = p["ma_fast"]
+            ma_slow = p["ma_slow"]
+            wt_mom = p["wt_mom"]
+            wt_mr = p["wt_mr"]
+            wt_vol = p["wt_vol"]
+            regime_aware = p["regime_aware"]
+            quality_filter = p["quality_filter"]
+            initial_capital = p["initial_capital"]
+            slippage = p["slippage"]
+            commission = p["commission"]
+            risk_free_rate = p["risk_free_rate"]
+            use_wilder_rsi = p["use_wilder_rsi"]
+
             if not cs_universe_tickers:
                 st.error("Please select or enter at least one ticker for Cross-Sectional mode.")
                 return
 
             with st.spinner("Fetching data for entire universe..."):
-                universe_data = fetch_multi(cs_universe_tickers, period)
+                universe_data = fetch_multi(
+                    cs_universe_tickers, period,
+                    start_date=start_date_str, end_date=end_date_str,
+                )
 
             skipped_tickers = [t for t in cs_universe_tickers if t not in universe_data]
             if not universe_data:
@@ -1642,11 +2054,13 @@ def main():
                 preprocessed = preprocess_universe(
                     universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                     quality_filter=quality_filter, regime_aware=regime_aware, min_bars=60,
+                    use_wilder_rsi=use_wilder_rsi,
                 )
                 rank_df = rank_universe_cross_sectional(
                     universe_data, top_n, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                     quality_filter=quality_filter, regime_aware=regime_aware,
                     preprocessed_universe=preprocessed,
+                    use_wilder_rsi=use_wilder_rsi,
                 )
 
             if rank_df.empty:
@@ -1666,6 +2080,7 @@ def main():
                     risk_free_rate=risk_free_rate,
                     max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
                     preprocessed_universe=preprocessed,
+                    use_wilder_rsi=use_wilder_rsi,
                 )
 
             # IC Analysis
@@ -1676,6 +2091,7 @@ def main():
                         universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                         quality_filter=quality_filter, regime_aware=regime_aware,
                         preprocessed_universe=preprocessed,
+                        use_wilder_rsi=use_wilder_rsi,
                     )
 
             # Long-Short Backtest
@@ -1688,6 +2104,7 @@ def main():
                         quality_filter=quality_filter, regime_aware=regime_aware,
                         cost_bps=slippage + commission, rank_buffer=rank_buffer,
                         preprocessed_universe=preprocessed,
+                        use_wilder_rsi=use_wilder_rsi,
                     )
 
             st.session_state["results_v2"] = {
@@ -1702,6 +2119,9 @@ def main():
                 "port_bt": port_bt,
                 "initial_capital": initial_capital,
                 "skipped_tickers": skipped_tickers,
+                "period": period,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
             }
 
         if "results_v2" in st.session_state and st.session_state["results_v2"].get("mode") == "cross_sectional":
@@ -1784,7 +2204,12 @@ def main():
             if port_bt and "error" not in port_bt:
                 pm = dict(port_bt.get("metrics", {}))
                 nifty_bench = None
-                nifty_df = fetch_data(BENCHMARK_TICKER, period)
+                nifty_df = fetch_data(
+                    BENCHMARK_TICKER,
+                    res.get("period", period),
+                    start_date=res.get("start_date"),
+                    end_date=res.get("end_date"),
+                )
                 if not nifty_df.empty:
                     common_idx = port_bt["equity"].index.intersection(nifty_df.index)
                     if len(common_idx) > 10:
@@ -1814,6 +2239,16 @@ def main():
                 with pdd_col:
                     st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
                 st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
+                if port_bt.get("rebalance_log"):
+                    with st.expander("Portfolio Rebalance History"):
+                        port_rebal_df = pd.DataFrame(port_bt["rebalance_log"])
+                        st.dataframe(port_rebal_df, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "Export Portfolio Rebalance Log (CSV)",
+                            data=port_rebal_df.to_csv(index=False).encode("utf-8"),
+                            file_name="portfolio_rebalance_log.csv",
+                            mime="text/csv",
+                        )
 
             # Regime summary across universe
             st.markdown('<div class="section-title">Universe Regime Summary</div>', unsafe_allow_html=True)
