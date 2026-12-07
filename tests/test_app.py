@@ -292,6 +292,49 @@ def test_market_news_mode_renders_with_mocked_yfinance():
         assert any("IT exporters gain" in m.value for m in at.markdown)
 
 
+def test_starter_presets_and_per_mode_state_persistence():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    cache = {}
+
+    def fake_download(tickers, **kwargs):
+        if isinstance(tickers, list):
+            frames = {}
+            for idx, sym in enumerate(tickers):
+                if sym not in cache:
+                    cache[sym] = make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 4), seed=700 + idx)
+                frames[sym] = cache[sym]
+            return pd.concat(frames, axis=1)
+        if tickers not in cache:
+            cache[tickers] = make_synthetic_ohlcv(n_days=260, drift=0.0008, seed=777)
+        return cache[tickers].copy()
+
+    data_layer.fetch_data.clear()
+    data_layer.fetch_multi.clear()
+    with patch("yfinance.download", side_effect=fake_download):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+
+        # Clicking landing starter preset "Load: Momentum Core" switches cleanly to Cross-Sectional
+        momentum_btn = [b for b in at.button if b.label == "Load: Momentum Core"][0]
+        momentum_btn.click().run(timeout=20)
+        assert at.sidebar.radio[0].value == "Cross-Sectional"
+        assert at.sidebar.selectbox(key="w_port_method").value == "risk_parity"
+
+        # Switch to Single Stock, run it, switch to Cross-Sectional, run it, and switch back
+        at.sidebar.radio[0].set_value("Single Stock").run(timeout=20)
+        at.sidebar.button[0].click().run(timeout=30)
+        assert "results_single_v2" in at.session_state
+
+        at.sidebar.radio[0].set_value("Cross-Sectional").run(timeout=20)
+        at.sidebar.button[0].click().run(timeout=45)
+        assert "results_cs_v2" in at.session_state
+
+        # Switching back preserves previous Single Stock results without clearing them
+        at.sidebar.radio[0].set_value("Single Stock").run(timeout=20)
+        assert not at.exception
+        assert any("Active Run:" in c.value for c in at.caption)
+
+
 def test_no_emojis_or_pictographs_in_repo_files():
     repo_root = Path(__file__).resolve().parent.parent
     scan_exts = {".py", ".md", ".yml", ".yaml", ".json", ".toml", ".txt", ".cfg"}
