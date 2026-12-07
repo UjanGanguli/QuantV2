@@ -5,8 +5,10 @@ import pandas as pd
 import pytest
 
 from quant_engine import (
+    STOCK_SECTORS,
     STOCK_UNIVERSE,
     BacktestConfig,
+    apply_sector_cap,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
     compute_features,
@@ -236,10 +238,11 @@ def test_cross_sectional_pipeline():
     assert "cs_score" in rank_df.columns
     assert rank_df["signal_strength"].nunique() > 1
 
-    for method in ("equal_weight", "inverse_vol", "signal_weighted"):
+    for method in ("equal_weight", "inverse_vol", "signal_weighted", "min_variance", "risk_parity"):
         weights = construct_portfolio_weights(rank_df, universe, method=method, top_n=3)
         assert len(weights) == 3
         assert sum(weights.values()) == pytest.approx(1.0)
+        assert all(w >= 0.0 for w in weights.values())
 
     ic = compute_rolling_ic(universe, forward_days=[5, 10], rolling_window=20)
     assert "5d" in ic and "10d" in ic
@@ -307,4 +310,30 @@ def test_nse_statutory_costs_and_stop_exits_and_t_plus_1():
     bt_hold = run_backtest(df, cfg_hold)
     hold_sells = [t for t in bt_hold["trades"] if t["type"] == "SELL"]
     assert any(t["reason"] == "MAX_HOLD" for t in hold_sells)
+
+
+def test_sector_caps_rank_buffer_and_min_hold_days():
+    # HDFCBANK, ICICIBANK, SBIN are all Financials -> 3/4 weight in Financials before cap
+    raw_w = {"HDFCBANK.NS": 0.4, "ICICIBANK.NS": 0.3, "SBIN.NS": 0.2, "TCS.NS": 0.1}
+    capped = apply_sector_cap(raw_w, max_sector_weight=0.5)
+    assert sum(capped.values()) == pytest.approx(1.0)
+    fin_weight = sum(v for k, v in capped.items() if STOCK_SECTORS[k] == "Financials")
+    assert fin_weight <= 0.5001
+
+    tickers = list(STOCK_UNIVERSE.keys())[:10]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 4), seed=200 + idx)
+        for idx, t in enumerate(tickers)
+    }
+    ls_no_buf = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=15, rank_buffer=0)
+    ls_buf = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=15, rank_buffer=3)
+    assert ls_buf["avg_turnover_pct"] <= ls_no_buf["avg_turnover_pct"] + 0.1
+
+    raw = make_synthetic_ohlcv(n_days=250, drift=0.001, seed=55)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, min_hold_days=5, atr_stop_mult=None, mc_exit_sims=50)
+    bt = run_backtest(df, cfg)
+    sells = [t for t in bt["trades"] if t["type"] == "SELL" and t["reason"] in {"MONTE_CARLO", "RSI"}]
+    assert all(t["hold_days"] >= 5 for t in sells)
+
 

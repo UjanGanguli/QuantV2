@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from scipy import stats as sp_stats
+from scipy.optimize import minimize
 
 
 # ------------------------------------------------------------------
@@ -41,6 +42,30 @@ STOCK_UNIVERSE: Dict[str, str] = {
     "SUNPHARMA.NS": "Sun Pharma",
     "TITAN.NS": "Titan Company",
     "ADANIENT.NS": "Adani Enterprises",
+}
+
+
+STOCK_SECTORS: Dict[str, str] = {
+    "RELIANCE.NS": "Energy",
+    "TCS.NS": "IT",
+    "INFY.NS": "IT",
+    "HDFCBANK.NS": "Financials",
+    "ICICIBANK.NS": "Financials",
+    "BHARTIARTL.NS": "Telecom",
+    "SBIN.NS": "Financials",
+    "ITC.NS": "FMCG",
+    "LT.NS": "Industrials",
+    "WIPRO.NS": "IT",
+    "HINDUNILVR.NS": "FMCG",
+    "KOTAKBANK.NS": "Financials",
+    "MARUTI.NS": "Autos",
+    "TATAMOTORS.NS": "Autos",
+    "TATASTEEL.NS": "Metals",
+    "AXISBANK.NS": "Financials",
+    "BAJFINANCE.NS": "Financials",
+    "SUNPHARMA.NS": "Pharma",
+    "TITAN.NS": "Consumer",
+    "ADANIENT.NS": "Industrials",
 }
 
 
@@ -404,6 +429,7 @@ class BacktestConfig:
     atr_stop_mult: Optional[float] = 2.5
     trailing_stop_pct: Optional[float] = None
     max_hold_days: Optional[int] = None
+    min_hold_days: int = 0
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
@@ -612,17 +638,19 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
                     exit_reason = "MAX_HOLD"
 
             if exit_reason is None:
-                hist_returns = returns_arr[max(0, i - lookback):i]
-                expected_move = monte_carlo_exit_vectorized(
-                    hist_returns,
-                    config.mc_exit_horizon,
-                    config.mc_exit_sims,
-                    rng=rng,
-                )
-                if expected_move < exit_threshold:
-                    exit_reason = "MONTE_CARLO"
-                elif rsi_val > rsi_exit:
-                    exit_reason = "RSI"
+                held_bars = i - entry_bar_idx
+                if held_bars >= config.min_hold_days:
+                    hist_returns = returns_arr[max(0, i - lookback):i]
+                    expected_move = monte_carlo_exit_vectorized(
+                        hist_returns,
+                        config.mc_exit_horizon,
+                        config.mc_exit_sims,
+                        rng=rng,
+                    )
+                    if expected_move < exit_threshold:
+                        exit_reason = "MONTE_CARLO"
+                    elif rsi_val > rsi_exit:
+                        exit_reason = "RSI"
 
             if exit_reason is not None:
                 if timing == "same_close":
@@ -724,6 +752,7 @@ def run_walk_forward(
             atr_stop_mult=config.atr_stop_mult,
             trailing_stop_pct=config.trailing_stop_pct,
             max_hold_days=config.max_hold_days,
+            min_hold_days=config.min_hold_days,
         )
 
         best_train_score = -1e9
@@ -751,6 +780,7 @@ def run_walk_forward(
                         atr_stop_mult=best_cfg.atr_stop_mult,
                         trailing_stop_pct=best_cfg.trailing_stop_pct,
                         max_hold_days=best_cfg.max_hold_days,
+                        min_hold_days=best_cfg.min_hold_days,
                     )
                     train_bt = run_backtest(train_data, cand_cfg)
                     score = _score_sharpe(train_bt["equity"])
@@ -777,6 +807,7 @@ def run_walk_forward(
             atr_stop_mult=config.atr_stop_mult,
             trailing_stop_pct=config.trailing_stop_pct,
             max_hold_days=config.max_hold_days,
+            min_hold_days=config.min_hold_days,
         )
 
         bt = run_backtest(test_data, oos_cfg)
@@ -978,6 +1009,7 @@ def rank_universe_cross_sectional(
             rankings.append({
                 "ticker": ticker,
                 "name": STOCK_UNIVERSE.get(ticker, ticker),
+                "sector": STOCK_SECTORS.get(ticker, "Other"),
                 "price": round(float(latest["Close"]), 2),
                 "signal_strength": round(float(latest["signal_strength"]), 3),
                 "signal": int(latest["signal"]),
@@ -1020,13 +1052,84 @@ def rank_universe_cross_sectional(
     return rank_df
 
 
+def apply_sector_cap(
+    weights: Dict[str, float],
+    max_sector_weight: float = 0.40,
+) -> Dict[str, float]:
+    """Cap aggregate weight per NSE sector and redistribute excess proportionally."""
+    if not weights or max_sector_weight <= 0 or max_sector_weight >= 1.0:
+        return weights
+
+    sectors = {t: STOCK_SECTORS.get(t, "Other") for t in weights}
+    unique_sectors = set(sectors.values())
+    if len(unique_sectors) * max_sector_weight < 1.0 - 1e-6:
+        # Infeasible cap for the current set of sectors; return normalized weights
+        total = sum(weights.values())
+        return {t: w / total for t, w in weights.items()} if total > 0 else weights
+
+    capped = dict(weights)
+    for _ in range(10):
+        sec_totals: Dict[str, float] = {}
+        for t, w in capped.items():
+            s = sectors[t]
+            sec_totals[s] = sec_totals.get(s, 0.0) + w
+
+        over = {s for s, tot in sec_totals.items() if tot > max_sector_weight + 1e-6}
+        if not over:
+            break
+
+        excess = 0.0
+        for s in over:
+            scale = max_sector_weight / sec_totals[s]
+            excess += sec_totals[s] - max_sector_weight
+            for t, sec in sectors.items():
+                if sec == s:
+                    capped[t] *= scale
+
+        under_sum = sum(w for t, w in capped.items() if sectors[t] not in over)
+        if under_sum <= 0:
+            break
+        for t in capped:
+            if sectors[t] not in over:
+                capped[t] += excess * (capped[t] / under_sum)
+
+    total = sum(capped.values())
+    return {t: float(w / total) for t, w in capped.items()} if total > 0 else capped
+
+
+def _shrunk_covariance(universe_data: Dict[str, pd.DataFrame], tickers: List[str], window: int = 120) -> Optional[np.ndarray]:
+    """Compute diagonal-shrunk annualized return covariance matrix for `tickers`."""
+    rets = {}
+    for t in tickers:
+        if t in universe_data and len(universe_data[t]) > 20:
+            rets[t] = universe_data[t]["Close"].pct_change().dropna().tail(window)
+    if len(rets) < len(tickers):
+        return None
+    df_ret = pd.concat(rets, axis=1, join="inner").dropna()
+    if len(df_ret) < 20:
+        return None
+    sample_cov = df_ret[tickers].cov().values * 252.0
+    diag_cov = np.diag(np.diag(sample_cov))
+    return 0.8 * sample_cov + 0.2 * diag_cov
+
+
 def construct_portfolio_weights(
     rank_df: pd.DataFrame,
     universe_data: Dict[str, pd.DataFrame],
     method: str = "inverse_vol",
     top_n: int = 5,
+    max_sector_weight: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Compute portfolio weights for the top-N ranked stocks."""
+    """
+    Compute portfolio weights for the top-N ranked stocks.
+
+    Supported methods:
+      - `equal_weight`: 1/N
+      - `inverse_vol`: inverse 60d realized volatility
+      - `signal_weighted`: proportional to signal strength
+      - `min_variance`: minimum-variance portfolio via shrunk covariance
+      - `risk_parity`: equal risk contribution portfolio via shrunk covariance
+    """
     if rank_df.empty or top_n <= 0:
         return {}
 
@@ -1035,10 +1138,7 @@ def construct_portfolio_weights(
     if not tickers:
         return {}
 
-    if method == "equal_weight":
-        w = {t: 1.0 / len(tickers) for t in tickers}
-
-    elif method == "inverse_vol":
+    def _inverse_vol_weights() -> Dict[str, float]:
         vols = {}
         for t in tickers:
             if t in universe_data:
@@ -1050,7 +1150,13 @@ def construct_portfolio_weights(
             return {t: 1.0 / len(tickers) for t in tickers}
         inv_vols = {t: 1.0 / v for t, v in vols.items()}
         total = sum(inv_vols.values())
-        w = {t: v / total for t, v in inv_vols.items()}
+        return {t: v / total for t, v in inv_vols.items()}
+
+    if method == "equal_weight":
+        w = {t: 1.0 / len(tickers) for t in tickers}
+
+    elif method == "inverse_vol":
+        w = _inverse_vol_weights()
 
     elif method == "signal_weighted":
         strengths = dict(zip(top["ticker"], top["signal_strength"]))
@@ -1059,8 +1165,42 @@ def construct_portfolio_weights(
             w = {t: s / total for t, s in strengths.items()}
         else:
             w = {t: 1.0 / len(tickers) for t in tickers}
+
+    elif method in {"min_variance", "risk_parity"}:
+        cov = _shrunk_covariance(universe_data, tickers)
+        n_assets = len(tickers)
+        if cov is None or n_assets < 2:
+            w = _inverse_vol_weights()
+        else:
+            x0 = np.full(n_assets, 1.0 / n_assets)
+            bounds = [(0.0, 1.0)] * n_assets
+            constraints = [{"type": "eq", "fun": lambda x: np.sum(x) - 1.0}]
+
+            if method == "min_variance":
+                def obj(x: np.ndarray) -> float:
+                    return float(x @ cov @ x)
+            else:
+                def obj(x: np.ndarray) -> float:
+                    port_var = float(x @ cov @ x)
+                    if port_var <= 1e-12:
+                        return 0.0
+                    mrc = cov @ x
+                    rc = x * mrc / np.sqrt(port_var)
+                    target_rc = np.sqrt(port_var) / n_assets
+                    return float(np.sum((rc - target_rc) ** 2))
+
+            res = minimize(obj, x0, method="SLSQP", bounds=bounds, constraints=constraints)
+            if res.success and np.sum(res.x) > 0:
+                norm_x = np.maximum(res.x, 0.0)
+                norm_x /= np.sum(norm_x)
+                w = {t: float(val) for t, val in zip(tickers, norm_x)}
+            else:
+                w = _inverse_vol_weights()
     else:
         w = {t: 1.0 / len(tickers) for t in tickers}
+
+    if max_sector_weight is not None:
+        w = apply_sector_cap(w, max_sector_weight=max_sector_weight)
 
     return w
 
@@ -1308,6 +1448,7 @@ def cost_sensitivity_analysis(
             atr_stop_mult=base_config.atr_stop_mult,
             trailing_stop_pct=base_config.trailing_stop_pct,
             max_hold_days=base_config.max_hold_days,
+            min_hold_days=base_config.min_hold_days,
         )
 
         bt = run_backtest(df, config)
@@ -1371,6 +1512,7 @@ def run_long_short_backtest(
     regime_aware: bool = True,
     cost_bps: float = 15.0,
     short_borrow_bps_pa: float = 100.0,
+    rank_buffer: int = 0,
 ) -> dict:
     """
     Dollar-neutral cross-sectional long-short portfolio backtest with turnover
@@ -1431,8 +1573,33 @@ def run_long_short_backtest(
             continue
 
         sorted_tickers = sorted(scores, key=scores.get, reverse=True)
-        longs = sorted_tickers[:top_n]
-        shorts = sorted_tickers[-bottom_n:]
+        if rank_buffer > 0 and (prev_longs or prev_shorts):
+            long_keep_cutoff = min(len(sorted_tickers), top_n + rank_buffer)
+            short_keep_cutoff = max(0, len(sorted_tickers) - bottom_n - rank_buffer)
+            long_eligible = set(sorted_tickers[:long_keep_cutoff])
+            short_eligible = set(sorted_tickers[short_keep_cutoff:])
+
+            kept_longs = [t for t in sorted_tickers if t in prev_longs and t in long_eligible][:top_n]
+            for t in sorted_tickers:
+                if len(kept_longs) >= top_n:
+                    break
+                if t not in kept_longs:
+                    kept_longs.append(t)
+            longs = kept_longs
+
+            kept_shorts = [
+                t for t in reversed(sorted_tickers)
+                if t in prev_shorts and t in short_eligible and t not in longs
+            ][:bottom_n]
+            for t in reversed(sorted_tickers):
+                if len(kept_shorts) >= bottom_n:
+                    break
+                if t not in kept_shorts and t not in longs:
+                    kept_shorts.append(t)
+            shorts = kept_shorts
+        else:
+            longs = sorted_tickers[:top_n]
+            shorts = sorted_tickers[-bottom_n:]
 
         long_set = set(longs)
         short_set = set(shorts)
@@ -1537,6 +1704,7 @@ def run_portfolio_backtest(
     regime_aware: bool = True,
     cost_bps: float = 15.0,
     risk_free_rate: float = 0.0,
+    max_sector_weight: Optional[float] = None,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1594,7 +1762,9 @@ def run_portfolio_backtest(
             continue
 
         snap_df = pd.DataFrame(rows).sort_values("signal_strength", ascending=False).reset_index(drop=True)
-        w_map = construct_portfolio_weights(snap_df, sub_universe, method=method, top_n=top_n)
+        w_map = construct_portfolio_weights(
+            snap_df, sub_universe, method=method, top_n=top_n, max_sector_weight=max_sector_weight,
+        )
         if not w_map:
             continue
 

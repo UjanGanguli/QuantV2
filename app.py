@@ -19,9 +19,11 @@ import warnings
 
 from quant_engine import (
     BENCHMARK_TICKER,
+    STOCK_SECTORS,
     STOCK_UNIVERSE,
     BacktestConfig,
     RegimeState,
+    apply_sector_cap,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
     compute_features,
@@ -726,7 +728,12 @@ def main():
         else:
             st.markdown("##### 📌 Portfolio Settings")
             top_n = st.slider("Top N Stocks", 3, 10, 5)
-            port_method = st.selectbox("Weighting Method", ["inverse_vol", "equal_weight", "signal_weighted"])
+            port_method = st.selectbox(
+                "Weighting Method",
+                ["inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"],
+            )
+            max_sector_pct = st.slider("Max Sector Weight (%)", 25, 100, 50, 5) / 100.0
+            rank_buffer = st.slider("Rank Hysteresis Buffer", 0, 5, 2)
             run_long_short = st.toggle("Long-Short Backtest", value=True)
             if run_long_short:
                 bottom_n = st.slider("Short Bottom N", 3, 10, 5)
@@ -1347,12 +1354,16 @@ def main():
                 return
 
             with st.spinner("Constructing portfolio weights..."):
-                weights = construct_portfolio_weights(rank_df, universe_data, port_method, top_n)
+                weights = construct_portfolio_weights(
+                    rank_df, universe_data, port_method, top_n,
+                    max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
+                )
                 port_bt = run_portfolio_backtest(
                     universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                     top_n=top_n, method=port_method, rebalance_freq=rebal_freq,
                     initial_capital=initial_capital, quality_filter=quality_filter,
                     regime_aware=regime_aware, cost_bps=slippage + commission,
+                    max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
                 )
 
             # IC Analysis
@@ -1372,6 +1383,7 @@ def main():
                         universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                         top_n, bottom_n, rebal_freq, initial_capital,
                         quality_filter=quality_filter, regime_aware=regime_aware,
+                        cost_bps=slippage + commission, rank_buffer=rank_buffer,
                     )
 
             st.session_state["results_v2"] = {
@@ -1420,6 +1432,7 @@ def main():
             if weights:
                 weight_df = pd.DataFrame([
                     {"Stock": STOCK_UNIVERSE.get(t, t), "Ticker": t.replace(".NS", ""),
+                     "Sector": STOCK_SECTORS.get(t, "Other"),
                      "Weight (%)": round(w * 100, 1),
                      "Allocation (₹)": round(w * alloc_capital, 0)}
                     for t, w in weights.items()
@@ -1429,6 +1442,12 @@ def main():
                 wcol1, wcol2 = st.columns([1, 1])
                 with wcol1:
                     st.dataframe(weight_df, use_container_width=True, hide_index=True)
+                    sector_df = (
+                        weight_df.groupby("Sector", as_index=False)["Weight (%)"].sum()
+                        .sort_values("Weight (%)", ascending=False)
+                    )
+                    st.caption("Sector Exposure")
+                    st.dataframe(sector_df, use_container_width=True, hide_index=True)
                 with wcol2:
                     fig = go.Figure(go.Pie(
                         labels=weight_df["Ticker"], values=weight_df["Weight (%)"],
