@@ -321,7 +321,21 @@ def _render_single_stock_results(res: dict, slippage: int, commission: int) -> N
                 "Total Costs (₹)": round(baseline["total_costs"], 0),
             },
         ])
-        st.dataframe(comp_df, use_container_width=True, hide_index=True)
+        st.dataframe(
+            comp_df,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Total Return (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                "CAGR (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                "Sharpe Ratio": st.column_config.NumberColumn(format="%.2f"),
+                "Calmar Ratio": st.column_config.NumberColumn(format="%.2f"),
+                "Max Drawdown (%)": st.column_config.NumberColumn(format="%.2f%%"),
+                "VaR 95% (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                "CVaR 95% (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                "Total Costs (₹)": st.column_config.NumberColumn(format="₹%,.0f"),
+            },
+        )
 
     st.markdown("###")
 
@@ -633,7 +647,17 @@ def _render_single_stock_results(res: dict, slippage: int, commission: int) -> N
                         avg_pnl = np.mean(pnls)
                         st.metric(f"{regime.title()} Regime", f"{avg_pnl:+.2f}% avg ({len(pnls)} trades)")
 
-            st.dataframe(trade_df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                trade_df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "price": st.column_config.NumberColumn("Price (₹)", format="₹%,.2f"),
+                    "shares": st.column_config.NumberColumn("Shares", format="%.2f"),
+                    "cost": st.column_config.NumberColumn("Cost (₹)", format="₹%,.0f"),
+                    "pnl_pct": st.column_config.NumberColumn("P&L (%)", format="%+.2f%%"),
+                },
+            )
             dl1, dl2, _ = st.columns([1, 1, 2])
             with dl1:
                 st.download_button(

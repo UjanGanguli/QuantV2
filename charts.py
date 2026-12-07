@@ -16,6 +16,7 @@ CHART_LAYOUT = dict(
     xaxis=dict(gridcolor="#1e1e30", zerolinecolor="#1e1e30"),
     yaxis=dict(gridcolor="#1e1e30", zerolinecolor="#1e1e30"),
     legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(size=11)),
+    hovermode="x unified",
 )
 
 

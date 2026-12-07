@@ -188,254 +188,330 @@ def _render_cross_sectional_results(
     if skipped:
         st.warning(f"Skipped tickers (insufficient data or fetch failed): {', '.join(skipped)}")
 
-    st.markdown('<div class="section-title">Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
+    cs_tabs = st.tabs([
+        "Universe & Allocation",
+        "Weighted Portfolio",
+        "IC & Regimes",
+        "Long-Short Backtest",
+    ])
 
-    st.markdown("""<div class="explain-box">
-        <strong>How it works:</strong> Every stock in the universe is scored using the same multi-factor
-        model (momentum + mean reversion + volume), with regime and quality adjustments. Stocks are
-        ranked by signal strength, and the top N are selected for the portfolio with weights determined
-        by your chosen method.
-    </div>""", unsafe_allow_html=True)
-
-    display_df = rank_df[[
-        "rank", "name", "price", "signal_strength", "signal",
-        "RSI", "volatility", "regime", "vol_regime", "ma_spread",
-        "rolling_sharpe", "return_20d",
-    ]].copy()
-    display_df.columns = [
-        "Rank", "Name", "Price (₹)", "Signal Score", "Signal",
-        "RSI", "Vol (%)", "Trend Regime", "Vol Regime", "MA Spread (%)",
-        "Rolling Sharpe", "20d Return (%)",
-    ]
-
-    st.dataframe(display_df, use_container_width=True, hide_index=True, height=500)
-    st.download_button(
-        "Download Universe Rankings CSV",
-        data=display_df.to_csv(index=False).encode("utf-8"),
-        file_name="universe_rankings.csv",
-        mime="text/csv",
-    )
-
-    st.markdown('<div class="section-title">Portfolio Allocation</div>', unsafe_allow_html=True)
-
-    if weights:
-        weight_df = pd.DataFrame([
-            {
-                "Stock": STOCK_UNIVERSE.get(t, t),
-                "Ticker": t.replace(".NS", ""),
-                "Sector": STOCK_SECTORS.get(t, "Other"),
-                "Weight (%)": round(w * 100, 1),
-                "Allocation (₹)": round(w * alloc_capital, 0),
-            }
-            for t, w in weights.items()
-        ]).sort_values("Weight (%)", ascending=False)
-
-        wcol1, wcol2 = st.columns([1, 1])
-        with wcol1:
-            st.dataframe(weight_df, use_container_width=True, hide_index=True)
-            st.download_button(
-                "Download Portfolio Allocation CSV",
-                data=weight_df.to_csv(index=False).encode("utf-8"),
-                file_name="portfolio_allocation.csv",
-                mime="text/csv",
-            )
-            sector_df = (
-                weight_df.groupby("Sector", as_index=False)["Weight (%)"].sum()
-                .sort_values("Weight (%)", ascending=False)
-            )
-            st.caption("Sector Exposure")
-            st.dataframe(sector_df, use_container_width=True, hide_index=True)
-        with wcol2:
-            fig = go.Figure(go.Pie(
-                labels=weight_df["Ticker"], values=weight_df["Weight (%)"],
-                hole=0.55, marker=dict(
-                    colors=[
-                        "#00e88f", "#5b7fff", "#a855f7", "#ffb347", "#ff4757",
-                        "#00b4d8", "#e8e8ef", "#6b6b80", "#f72585", "#4cc9f0",
-                    ],
-                ),
-                textfont=dict(family="JetBrains Mono", size=11),
-            ))
-            fig.update_layout(
-                **CHART_LAYOUT, height=350, title=f"Portfolio Weights ({res['port_method']})",
-                showlegend=True,
-            )
-            st.plotly_chart(fig, use_container_width=True)
-
-    port_bt = res.get("port_bt")
-    if port_bt and "error" not in port_bt:
-        pm = dict(port_bt.get("metrics", {}))
-        nifty_bench = None
-        nifty_df = fetch_data(
-            BENCHMARK_TICKER,
-            res.get("period", period),
-            start_date=res.get("start_date"),
-            end_date=res.get("end_date"),
-        )
-        if not nifty_df.empty:
-            common_idx = port_bt["equity"].index.intersection(nifty_df.index)
-            if len(common_idx) > 10:
-                nifty_slice = nifty_df.loc[common_idx, "Close"].copy()
-                nifty_bench = nifty_slice / nifty_slice.iloc[0] * alloc_capital
-                pm = compute_metrics(
-                    port_bt["equity"].loc[common_idx],
-                    initial_capital=alloc_capital,
-                    benchmark_returns=nifty_bench.pct_change().dropna(),
-                    risk_free_rate=risk_free_rate,
-                )
-        st.markdown("##### Historical Weighted Portfolio Backtest")
-        p1, p2, p3, p4 = st.columns(4)
-        p1.metric("Portfolio Return", f"{pm.get('Total Return (%)', 0):+.1f}%")
-        p2.metric("Portfolio Sharpe", f"{pm.get('Sharpe Ratio', 0):.2f}")
-        p3.metric("Portfolio Max DD", f"{pm.get('Max Drawdown (%)', 0):.1f}%")
-        p4.metric("Rebalances", f"{port_bt.get('n_rebalances', 0)}")
-        pr1, pr2, pr3, pr4 = st.columns(4)
-        pr1.metric("VaR (95% / 1d)", f"{pm.get('VaR (95%) (%)', 0):+.2f}%")
-        pr2.metric("CVaR (95% / 1d)", f"{pm.get('CVaR (95%) (%)', 0):+.2f}%")
-        pr3.metric("Avg Exposure", f"{port_bt.get('avg_exposure_pct', 100.0):.1f}%")
-        pr4.metric("Max DD Days", f"{pm.get('Max Drawdown Days', 0)}")
-        if "Alpha (ann.)" in pm:
-            pb1, pb2, pb3, _ = st.columns(4)
-            pb1.metric("Beta vs Nifty 50", f"{pm.get('Beta', 0):.2f}")
-            pb2.metric("Alpha vs Nifty 50", f"{pm.get('Alpha (ann.)', 0):+.2f}%")
-            pb3.metric("Info Ratio", f"{pm.get('Information Ratio', 0):.2f}")
-        peq_col, pdd_col = st.columns([1, 1])
-        with peq_col:
-            st.plotly_chart(plot_equity_curve(port_bt["equity"], nifty_bench), use_container_width=True)
-        with pdd_col:
-            st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
-        st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
-        port_eq_export = pd.DataFrame({
-            "equity": port_bt["equity"],
-            "daily_return_pct": port_bt["returns"] * 100.0,
-        })
-        port_eq_export.index.name = "date"
-        st.download_button(
-            "Export Portfolio Equity Curve (CSV)",
-            data=port_eq_export.to_csv().encode("utf-8"),
-            file_name="portfolio_equity_curve.csv",
-            mime="text/csv",
-        )
-        if port_bt.get("rebalance_log"):
-            with st.expander("Portfolio Rebalance History"):
-                port_rebal_df = pd.DataFrame(port_bt["rebalance_log"])
-                st.dataframe(port_rebal_df, use_container_width=True, hide_index=True)
-                st.download_button(
-                    "Export Portfolio Rebalance Log (CSV)",
-                    data=port_rebal_df.to_csv(index=False).encode("utf-8"),
-                    file_name="portfolio_rebalance_log.csv",
-                    mime="text/csv",
-                )
-
-    st.markdown('<div class="section-title">Universe Regime Summary</div>', unsafe_allow_html=True)
-    regime_summary = rank_df["regime"].value_counts()
-    rc1, rc2, rc3, rc4 = st.columns(4)
-    rc1.metric("Bull Stocks", int(regime_summary.get("bull", 0)))
-    rc2.metric("Neutral Stocks", int(regime_summary.get("neutral", 0)))
-    rc3.metric("Bear Stocks", int(regime_summary.get("bear", 0)))
-    rc4.metric("Avg Signal Strength", f"{rank_df['signal_strength'].mean():.3f}")
-
-    ic_results = res.get("ic_results")
-    if ic_results and "error" not in ic_results:
-        st.markdown('<div class="section-title">Information Coefficient Analysis</div>', unsafe_allow_html=True)
-
-        st.markdown("""<div class="explain-box-purple">
-            <strong>What IC Tells You:</strong> The Information Coefficient is the rank correlation between
-            your signal scores today and actual forward returns. IC > 0.05 with t-stat > 2.0 indicates
-            a statistically exploitable signal. IC > 0.10 is exceptional for daily equity signals.
-            This is the single most important metric for evaluating signal quality.
-        </div>""", unsafe_allow_html=True)
-
-        ic_cols = st.columns(len(ic_results))
-        for idx, (horizon, data) in enumerate(ic_results.items()):
-            with ic_cols[idx]:
-                sig_icon = "PASS" if data["is_significant"] else "FAIL"
-                cls = "metric-positive" if data["is_significant"] else "metric-negative"
-                st.markdown(render_metric_card(
-                    f"{horizon} IC",
-                    f"{data['avg_ic']:.4f}",
-                    cls,
-                ), unsafe_allow_html=True)
-                st.caption(f"t = {data['t_stat']:.1f} | Hit rate: {data['hit_rate']:.0f}% | {sig_icon}")
-
-        st.plotly_chart(plot_rolling_ic(ic_results), use_container_width=True)
-
-        any_sig = any(d["is_significant"] for d in ic_results.values())
-        if any_sig:
-            sig_horizons = [k for k, v in ic_results.items() if v["is_significant"]]
-            st.markdown(f"""<div class="stat-sig" style="color:#00e88f;">
-                SIGNAL HAS PREDICTIVE POWER at {', '.join(sig_horizons)} horizons (t > 2.0)
-            </div>""", unsafe_allow_html=True)
-        else:
-            st.markdown("""<div class="stat-insig" style="color:#ff4757;">
-                SIGNAL DOES NOT SHOW SIGNIFICANT PREDICTIVE POWER (all t-stats < 2.0).
-                The cross-sectional signal may not contain exploitable information.
-            </div>""", unsafe_allow_html=True)
-
-    elif ic_results and "error" in ic_results:
-        st.markdown('<div class="section-title">Information Coefficient</div>', unsafe_allow_html=True)
-        st.warning(f"IC Analysis: {ic_results['error']}")
-
-    ls_result = res.get("ls_result")
-    if ls_result and "error" not in ls_result:
-        st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
+    with cs_tabs[0]:
+        st.markdown('<div class="section-title">Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
 
         st.markdown("""<div class="explain-box">
-            <strong>Why Long-Short Matters:</strong> A long-only backtest conflates signal quality with
-            market direction. The long-short test goes long top-ranked stocks and short bottom-ranked stocks,
-            creating a dollar-neutral portfolio. If this generates positive returns, your signal has real
-            cross-sectional predictive power independent of market beta.
+            <strong>How it works:</strong> Every stock in the universe is scored using the same multi-factor
+            model (momentum + mean reversion + volume), with regime and quality adjustments. Stocks are
+            ranked by signal strength, and the top N are selected for the portfolio with weights determined
+            by your chosen method.
         </div>""", unsafe_allow_html=True)
 
-        ls1, ls2, ls3, ls4 = st.columns(4)
-        with ls1:
-            cls = "metric-positive" if ls_result["sharpe"] > 0 else "metric-negative"
-            st.markdown(render_metric_card("L/S Sharpe", f"{ls_result['sharpe']:.2f}", cls), unsafe_allow_html=True)
-        with ls2:
-            cls = "metric-positive" if ls_result["total_return"] > 0 else "metric-negative"
-            st.markdown(render_metric_card("L/S Total Return", f"{ls_result['total_return']:+.1f}%", cls), unsafe_allow_html=True)
-        with ls3:
-            cls = "metric-positive" if ls_result["cagr"] > 0 else "metric-negative"
-            st.markdown(render_metric_card("L/S CAGR", f"{ls_result['cagr']:+.1f}%", cls), unsafe_allow_html=True)
-        with ls4:
-            st.markdown(render_metric_card("L/S Max DD", f"{ls_result['max_dd']:.1f}%", "metric-negative"), unsafe_allow_html=True)
+        display_df = rank_df[[
+            "rank", "name", "price", "signal_strength", "signal",
+            "RSI", "volatility", "regime", "vol_regime", "ma_spread",
+            "rolling_sharpe", "return_20d",
+        ]].copy()
+        display_df.columns = [
+            "Rank", "Name", "Price (₹)", "Signal Score", "Signal",
+            "RSI", "Vol (%)", "Trend Regime", "Vol Regime", "MA Spread (%)",
+            "Rolling Sharpe", "20d Return (%)",
+        ]
 
-        ls5, ls6, _, _ = st.columns(4)
-        with ls5:
-            st.markdown(render_metric_card("Avg Daily L/S", f"{ls_result['avg_daily_ls_return']:.1f} bps", "metric-neutral"), unsafe_allow_html=True)
-        with ls6:
-            st.markdown(render_metric_card("Rebalances", f"{ls_result['n_rebalances']}", "metric-neutral"), unsafe_allow_html=True)
+        st.dataframe(
+            display_df,
+            use_container_width=True,
+            hide_index=True,
+            height=460,
+            column_config={
+                "Rank": st.column_config.NumberColumn(format="%d"),
+                "Price (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                "Signal Score": st.column_config.NumberColumn(format="%.3f"),
+                "RSI": st.column_config.NumberColumn(format="%.1f"),
+                "Vol (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                "MA Spread (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                "Rolling Sharpe": st.column_config.NumberColumn(format="%.2f"),
+                "20d Return (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+            },
+        )
+        st.download_button(
+            "Download Universe Rankings CSV",
+            data=display_df.to_csv(index=False).encode("utf-8"),
+            file_name="universe_rankings.csv",
+            mime="text/csv",
+        )
 
-        st.plotly_chart(plot_long_short_equity(ls_result), use_container_width=True)
-        st.plotly_chart(plot_ls_monthly_returns(ls_result["ls_returns"]), use_container_width=True)
+        st.markdown('<div class="section-title">Portfolio Allocation</div>', unsafe_allow_html=True)
 
-        if ls_result["sharpe"] > 0.5:
-            st.markdown("""<div class="stat-sig" style="color:#00e88f;">
-                LONG-SHORT PORTFOLIO SHOWS POSITIVE RISK-ADJUSTED RETURNS — signal has cross-sectional predictive power.
-            </div>""", unsafe_allow_html=True)
-        elif ls_result["sharpe"] > 0:
-            st.markdown("""<div class="explain-box">
-                Long-short returns are positive but modest. Signal may have weak cross-sectional power
-                or may require cost optimization and better execution to be viable.
-            </div>""", unsafe_allow_html=True)
+        if weights:
+            weight_df = pd.DataFrame([
+                {
+                    "Stock": STOCK_UNIVERSE.get(t, t),
+                    "Ticker": t.replace(".NS", ""),
+                    "Sector": STOCK_SECTORS.get(t, "Other"),
+                    "Weight (%)": round(w * 100, 1),
+                    "Allocation (₹)": round(w * alloc_capital, 0),
+                }
+                for t, w in weights.items()
+            ]).sort_values("Weight (%)", ascending=False)
+
+            wcol1, wcol2 = st.columns([1, 1])
+            with wcol1:
+                st.dataframe(
+                    weight_df,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Weight (%)": st.column_config.ProgressColumn(
+                            "Weight (%)", format="%.1f%%", min_value=0, max_value=100,
+                        ),
+                        "Allocation (₹)": st.column_config.NumberColumn(format="₹%,.0f"),
+                    },
+                )
+                st.download_button(
+                    "Download Portfolio Allocation CSV",
+                    data=weight_df.to_csv(index=False).encode("utf-8"),
+                    file_name="portfolio_allocation.csv",
+                    mime="text/csv",
+                )
+                sector_df = (
+                    weight_df.groupby("Sector", as_index=False)["Weight (%)"].sum()
+                    .sort_values("Weight (%)", ascending=False)
+                )
+                st.caption("Sector Exposure")
+                st.dataframe(
+                    sector_df,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Weight (%)": st.column_config.ProgressColumn(
+                            "Weight (%)", format="%.1f%%", min_value=0, max_value=100,
+                        ),
+                    },
+                )
+            with wcol2:
+                fig = go.Figure(go.Pie(
+                    labels=weight_df["Ticker"], values=weight_df["Weight (%)"],
+                    hole=0.55, marker=dict(
+                        colors=[
+                            "#00e88f", "#5b7fff", "#a855f7", "#ffb347", "#ff4757",
+                            "#00b4d8", "#e8e8ef", "#6b6b80", "#f72585", "#4cc9f0",
+                        ],
+                    ),
+                    textfont=dict(family="JetBrains Mono", size=11),
+                ))
+                fig.update_layout(
+                    **CHART_LAYOUT, height=350, title=f"Portfolio Weights ({res['port_method']})",
+                    showlegend=True,
+                )
+                st.plotly_chart(fig, use_container_width=True)
         else:
-            st.markdown("""<div class="stat-insig" style="color:#ff4757;">
-                LONG-SHORT PORTFOLIO IS NEGATIVE — the signal does not reliably distinguish winners
-                from losers cross-sectionally. Consider alternative features or construction.
-            </div>""", unsafe_allow_html=True)
+            st.info("No positive weights generated under current constraints.")
 
-        with st.expander("Rebalance Log (click to expand)"):
-            rebal_df = pd.DataFrame(ls_result["rebalance_log"])
-            rebal_df["longs"] = rebal_df["longs"].apply(lambda x: ", ".join(x))
-            rebal_df["shorts"] = rebal_df["shorts"].apply(lambda x: ", ".join(x))
-            st.dataframe(rebal_df, use_container_width=True, hide_index=True)
+    with cs_tabs[1]:
+        port_bt = res.get("port_bt")
+        if port_bt and "error" not in port_bt:
+            pm = dict(port_bt.get("metrics", {}))
+            nifty_bench = None
+            nifty_df = fetch_data(
+                BENCHMARK_TICKER,
+                res.get("period", period),
+                start_date=res.get("start_date"),
+                end_date=res.get("end_date"),
+            )
+            if not nifty_df.empty:
+                common_idx = port_bt["equity"].index.intersection(nifty_df.index)
+                if len(common_idx) > 10:
+                    nifty_slice = nifty_df.loc[common_idx, "Close"].copy()
+                    nifty_bench = nifty_slice / nifty_slice.iloc[0] * alloc_capital
+                    pm = compute_metrics(
+                        port_bt["equity"].loc[common_idx],
+                        initial_capital=alloc_capital,
+                        benchmark_returns=nifty_bench.pct_change().dropna(),
+                        risk_free_rate=risk_free_rate,
+                    )
+            st.markdown('<div class="section-title">Historical Weighted Portfolio Backtest</div>', unsafe_allow_html=True)
+            p_ret = pm.get("Total Return (%)", 0)
+            p_sh = pm.get("Sharpe Ratio", 0)
+            p1, p2, p3, p4 = st.columns(4)
+            with p1:
+                cls = "metric-positive" if p_ret >= 0 else "metric-negative"
+                st.markdown(render_metric_card("Portfolio Return", f"{p_ret:+.1f}%", cls), unsafe_allow_html=True)
+            with p2:
+                cls = "metric-positive" if p_sh >= 1 else ("metric-neutral" if p_sh >= 0.5 else "metric-negative")
+                st.markdown(render_metric_card("Portfolio Sharpe", f"{p_sh:.2f}", cls), unsafe_allow_html=True)
+            with p3:
+                st.markdown(render_metric_card("Portfolio Max DD", f"{pm.get('Max Drawdown (%)', 0):.1f}%", "metric-negative"), unsafe_allow_html=True)
+            with p4:
+                st.markdown(render_metric_card("Rebalances", f"{port_bt.get('n_rebalances', 0)}", "metric-neutral"), unsafe_allow_html=True)
+
+            pr1, pr2, pr3, pr4 = st.columns(4)
+            with pr1:
+                st.markdown(render_metric_card("VaR (95% / 1d)", f"{pm.get('VaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+            with pr2:
+                st.markdown(render_metric_card("CVaR (95% / 1d)", f"{pm.get('CVaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+            with pr3:
+                st.markdown(render_metric_card("Avg Exposure", f"{port_bt.get('avg_exposure_pct', 100.0):.1f}%", "metric-neutral"), unsafe_allow_html=True)
+            with pr4:
+                st.markdown(render_metric_card("Max DD Days", f"{pm.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+
+            if "Alpha (ann.)" in pm:
+                pb1, pb2, pb3, _ = st.columns(4)
+                with pb1:
+                    st.markdown(render_metric_card("Beta vs Nifty 50", f"{pm.get('Beta', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+                with pb2:
+                    p_alpha = pm.get("Alpha (ann.)", 0)
+                    cls = "metric-positive" if p_alpha >= 0 else "metric-negative"
+                    st.markdown(render_metric_card("Alpha vs Nifty 50", f"{p_alpha:+.2f}%", cls), unsafe_allow_html=True)
+                with pb3:
+                    st.markdown(render_metric_card("Info Ratio", f"{pm.get('Information Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+
+            peq_col, pdd_col = st.columns([1, 1])
+            with peq_col:
+                st.plotly_chart(plot_equity_curve(port_bt["equity"], nifty_bench), use_container_width=True)
+            with pdd_col:
+                st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
+            st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
+            port_eq_export = pd.DataFrame({
+                "equity": port_bt["equity"],
+                "daily_return_pct": port_bt["returns"] * 100.0,
+            })
+            port_eq_export.index.name = "date"
             st.download_button(
-                "Download Rebalance Log CSV",
-                data=rebal_df.to_csv(index=False).encode("utf-8"),
-                file_name="long_short_rebalance_log.csv",
+                "Export Portfolio Equity Curve (CSV)",
+                data=port_eq_export.to_csv().encode("utf-8"),
+                file_name="portfolio_equity_curve.csv",
                 mime="text/csv",
             )
+            if port_bt.get("rebalance_log"):
+                with st.expander("Portfolio Rebalance History"):
+                    port_rebal_df = pd.DataFrame(port_bt["rebalance_log"])
+                    st.dataframe(port_rebal_df, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "Export Portfolio Rebalance Log (CSV)",
+                        data=port_rebal_df.to_csv(index=False).encode("utf-8"),
+                        file_name="portfolio_rebalance_log.csv",
+                        mime="text/csv",
+                    )
+        else:
+            err = port_bt.get("error") if isinstance(port_bt, dict) else "No portfolio backtest data."
+            st.warning(f"Weighted Portfolio Backtest: {err}")
 
-    elif ls_result and "error" in ls_result:
-        st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
-        st.warning(f"Long-Short: {ls_result['error']}")
+    with cs_tabs[2]:
+        st.markdown('<div class="section-title">Universe Regime Summary</div>', unsafe_allow_html=True)
+        regime_summary = rank_df["regime"].value_counts()
+        rc1, rc2, rc3, rc4 = st.columns(4)
+        with rc1:
+            st.markdown(render_metric_card("Bull Stocks", f"{int(regime_summary.get('bull', 0))}", "metric-positive"), unsafe_allow_html=True)
+        with rc2:
+            st.markdown(render_metric_card("Neutral Stocks", f"{int(regime_summary.get('neutral', 0))}", "metric-neutral"), unsafe_allow_html=True)
+        with rc3:
+            st.markdown(render_metric_card("Bear Stocks", f"{int(regime_summary.get('bear', 0))}", "metric-negative"), unsafe_allow_html=True)
+        with rc4:
+            st.markdown(render_metric_card("Avg Signal Strength", f"{rank_df['signal_strength'].mean():.3f}", "metric-highlight"), unsafe_allow_html=True)
+
+        ic_results = res.get("ic_results")
+        if ic_results and "error" not in ic_results:
+            st.markdown('<div class="section-title">Information Coefficient Analysis</div>', unsafe_allow_html=True)
+
+            st.markdown("""<div class="explain-box-purple">
+                <strong>What IC Tells You:</strong> The Information Coefficient is the rank correlation between
+                your signal scores today and actual forward returns. IC > 0.05 with t-stat > 2.0 indicates
+                a statistically exploitable signal. IC > 0.10 is exceptional for daily equity signals.
+                This is the single most important metric for evaluating signal quality.
+            </div>""", unsafe_allow_html=True)
+
+            ic_cols = st.columns(len(ic_results))
+            for idx, (horizon, data) in enumerate(ic_results.items()):
+                with ic_cols[idx]:
+                    sig_icon = "PASS" if data["is_significant"] else "FAIL"
+                    cls = "metric-positive" if data["is_significant"] else "metric-negative"
+                    st.markdown(render_metric_card(
+                        f"{horizon} IC",
+                        f"{data['avg_ic']:.4f}",
+                        cls,
+                    ), unsafe_allow_html=True)
+                    st.caption(f"t = {data['t_stat']:.1f} | Hit rate: {data['hit_rate']:.0f}% | {sig_icon}")
+
+            st.plotly_chart(plot_rolling_ic(ic_results), use_container_width=True)
+
+            any_sig = any(d["is_significant"] for d in ic_results.values())
+            if any_sig:
+                sig_horizons = [k for k, v in ic_results.items() if v["is_significant"]]
+                st.markdown(f"""<div class="stat-sig" style="color:#00e88f;">
+                    SIGNAL HAS PREDICTIVE POWER at {', '.join(sig_horizons)} horizons (t > 2.0)
+                </div>""", unsafe_allow_html=True)
+            else:
+                st.markdown("""<div class="stat-insig" style="color:#ff4757;">
+                    SIGNAL DOES NOT SHOW SIGNIFICANT PREDICTIVE POWER (all t-stats < 2.0).
+                    The cross-sectional signal may not contain exploitable information.
+                </div>""", unsafe_allow_html=True)
+        elif ic_results and "error" in ic_results:
+            st.markdown('<div class="section-title">Information Coefficient</div>', unsafe_allow_html=True)
+            st.warning(f"IC Analysis: {ic_results['error']}")
+        else:
+            st.info("Enable Information Coefficient Analysis in the sidebar to compute rolling IC.")
+
+    with cs_tabs[3]:
+        ls_result = res.get("ls_result")
+        if ls_result and "error" not in ls_result:
+            st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
+
+            st.markdown("""<div class="explain-box">
+                <strong>Why Long-Short Matters:</strong> A long-only backtest conflates signal quality with
+                market direction. The long-short test goes long top-ranked stocks and short bottom-ranked stocks,
+                creating a dollar-neutral portfolio. If this generates positive returns, your signal has real
+                cross-sectional predictive power independent of market beta.
+            </div>""", unsafe_allow_html=True)
+
+            ls1, ls2, ls3, ls4 = st.columns(4)
+            with ls1:
+                cls = "metric-positive" if ls_result["sharpe"] > 0 else "metric-negative"
+                st.markdown(render_metric_card("L/S Sharpe", f"{ls_result['sharpe']:.2f}", cls), unsafe_allow_html=True)
+            with ls2:
+                cls = "metric-positive" if ls_result["total_return"] > 0 else "metric-negative"
+                st.markdown(render_metric_card("L/S Total Return", f"{ls_result['total_return']:+.1f}%", cls), unsafe_allow_html=True)
+            with ls3:
+                cls = "metric-positive" if ls_result["cagr"] > 0 else "metric-negative"
+                st.markdown(render_metric_card("L/S CAGR", f"{ls_result['cagr']:+.1f}%", cls), unsafe_allow_html=True)
+            with ls4:
+                st.markdown(render_metric_card("L/S Max DD", f"{ls_result['max_dd']:.1f}%", "metric-negative"), unsafe_allow_html=True)
+
+            ls5, ls6, _, _ = st.columns(4)
+            with ls5:
+                st.markdown(render_metric_card("Avg Daily L/S", f"{ls_result['avg_daily_ls_return']:.1f} bps", "metric-neutral"), unsafe_allow_html=True)
+            with ls6:
+                st.markdown(render_metric_card("Rebalances", f"{ls_result['n_rebalances']}", "metric-neutral"), unsafe_allow_html=True)
+
+            st.plotly_chart(plot_long_short_equity(ls_result), use_container_width=True)
+            st.plotly_chart(plot_ls_monthly_returns(ls_result["ls_returns"]), use_container_width=True)
+
+            if ls_result["sharpe"] > 0.5:
+                st.markdown("""<div class="stat-sig" style="color:#00e88f;">
+                    LONG-SHORT PORTFOLIO SHOWS POSITIVE RISK-ADJUSTED RETURNS — signal has cross-sectional predictive power.
+                </div>""", unsafe_allow_html=True)
+            elif ls_result["sharpe"] > 0:
+                st.markdown("""<div class="explain-box">
+                    Long-short returns are positive but modest. Signal may have weak cross-sectional power
+                    or may require cost optimization and better execution to be viable.
+                </div>""", unsafe_allow_html=True)
+            else:
+                st.markdown("""<div class="stat-insig" style="color:#ff4757;">
+                    LONG-SHORT PORTFOLIO IS NEGATIVE — the signal does not reliably distinguish winners
+                    from losers cross-sectionally. Consider alternative features or construction.
+                </div>""", unsafe_allow_html=True)
+
+            with st.expander("Rebalance Log (click to expand)"):
+                rebal_df = pd.DataFrame(ls_result["rebalance_log"])
+                rebal_df["longs"] = rebal_df["longs"].apply(lambda x: ", ".join(x))
+                rebal_df["shorts"] = rebal_df["shorts"].apply(lambda x: ", ".join(x))
+                st.dataframe(rebal_df, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Download Rebalance Log CSV",
+                    data=rebal_df.to_csv(index=False).encode("utf-8"),
+                    file_name="long_short_rebalance_log.csv",
+                    mime="text/csv",
+                )
+        elif ls_result and "error" in ls_result:
+            st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
+            st.warning(f"Long-Short: {ls_result['error']}")
+        else:
+            st.info("Enable Long-Short Backtest in the sidebar to simulate market-neutral returns.")
