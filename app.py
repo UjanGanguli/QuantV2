@@ -271,8 +271,7 @@ def fetch_data(ticker: str, period: str = "5y", auto_adjust: bool = True) -> pd.
         return pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
-    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
-    df.dropna(inplace=True)
+    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
     return df
 
 

@@ -191,7 +191,7 @@ def compute_features(
     # Average daily volume (shares)
     out["adv_20d"] = out["Volume"].rolling(20).mean()
 
-    out.dropna(inplace=True)
+    out = out.dropna()
     return out
 
 

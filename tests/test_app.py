@@ -1,6 +1,7 @@
 """Tests for Streamlit UI helpers, Plotly chart builders, and mocked yfinance data layer."""
 
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -103,7 +104,8 @@ def test_plotly_chart_builders_return_figures():
 
 
 def test_streamlit_app_smoke_renders_without_exception():
-    at = AppTest.from_file("app.py")
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
     at.run(timeout=15)
     assert not at.exception
     assert len(at.sidebar) > 0
