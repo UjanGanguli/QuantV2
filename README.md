@@ -130,7 +130,7 @@ In **Single Stock** mode, results are organized across 11 tabs:
 In **Cross-Sectional** mode, the dashboard provides:
 - Ranked universe table with sector labels and CSV export
 - Portfolio allocation weights (`inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity`), sector exposure table, and CSV export
-- Historical weighted portfolio backtest equity and summary metrics
+- Historical weighted portfolio backtest equity, drawdown, summary metrics (including VaR/CVaR and average exposure), optional volatility targeting / regime exposure scaling, and equity/rebalance CSV exports
 - Universe regime summary and skipped-ticker warnings
 - Rolling Information Coefficient (5d, 10d, 20d) with Newey-West HAC t-statistics
 - Dollar-neutral Long-Short backtest with turnover costs, short-borrow drag, rank hysteresis buffer, and rebalance log CSV export
@@ -140,7 +140,7 @@ In **Cross-Sectional** mode, the dashboard provides:
 | Parameter | Default | Range / Options | Description |
 |-----------|---------|-----------------|-------------|
 | Mode | `Single Stock` | `Single Stock`, `Cross-Sectional` | Analysis workflow |
-| Data Period | `5y` | `1y`, `2y`, `5y` | Historical lookback window |
+| Data Period | `5y` | `1y`, `2y`, `5y` or Custom Dates | Historical lookback window or custom start/end dates |
 | Fast / Slow MA | `20` / `50` | `5`-`50` / `20`-`200` | Simple moving average windows |
 | Factor Weights | `1.0` each | `0.0` - `2.0` | Momentum, Mean Reversion, Volume Breakout |
 | Vol-Targeted Sizing | `True` | `True` / `False` | Scale position size by realized volatility |
@@ -153,11 +153,12 @@ In **Cross-Sectional** mode, the dashboard provides:
 | Weighting Method (CS) | `inverse_vol` | `inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity` | Portfolio construction scheme |
 | Max Sector Weight (CS) | `50%` | `25%` - `100%` | Maximum aggregate weight per sector |
 | Rank Hysteresis Buffer (CS) | `2` | `0` - `5` | Rank buffer to reduce L/S rebalance turnover |
+| Regime Exposure Scaling (CS) | `False` | `True` / `False` | Scale portfolio exposure by cross-sectional trend regime mix |
 
 ## Performance Metrics
 
 - **Return & Growth**: Total Return (%), CAGR (%)
-- **Risk & Drawdown**: Annualized Volatility (%), Max Drawdown (%), Tail Ratio
+- **Risk & Drawdown**: Annualized Volatility (%), Max Drawdown (%), Max/Avg Drawdown Days, Tail Ratio, VaR (95% / 1d), CVaR (95% / 1d)
 - **Risk-Adjusted Ratios**: Sharpe Ratio, Sortino Ratio, Calmar Ratio
 - **Trade Statistics**: Daily Win Rate (%), Profit Factor, Total Costs (INR), Cost Drag (%)
 - **Benchmark-Relative**: Beta, Annualized Alpha (%), Information Ratio, Tracking Error (%)
@@ -183,16 +184,20 @@ Pre-configured 20-stock NSE large-cap universe (`STOCK_UNIVERSE` and `STOCK_SECT
 
 ```text
 QuantV2/
+├── .devcontainer/
+│   └── devcontainer.json      # Dev container setup with runtime & dev dependencies
 ├── .github/
 │   ├── dependabot.yml         # Weekly pip and GitHub Actions dependency updates
 │   └── workflows/
-│       ├── ci.yml             # Syntax check and pytest CI workflow
+│       ├── ci.yml             # Ruff lint, py_compile, and pytest CI workflow
 │       └── codeql.yml         # CodeQL Python security analysis
 ├── tests/
-│   ├── test_app.py            # Mocked data layer, Plotly chart, and AppTest smoke tests
+│   ├── test_app.py            # Mocked data layer, Plotly chart, zero-emoji, and AppTest tests
 │   └── test_quant_engine.py   # Offline unit tests for quant_engine
-├── app.py                     # Streamlit UI, batch data caching, and Plotly charts
+├── app.py                     # Streamlit UI, sidebar/preset state, and data caching
+├── charts.py                  # Shared Plotly themes and interactive chart builders
 ├── quant_engine.py            # Core quantitative signal, risk, backtest, and stats engine
+├── pyproject.toml             # Ruff and pytest project configuration
 ├── requirements.txt           # Runtime Python dependencies
 ├── requirements-dev.txt       # Development and testing dependencies
 ├── SECURITY.md                # Vulnerability reporting policy
