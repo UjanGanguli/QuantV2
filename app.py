@@ -845,6 +845,10 @@ def main():
 
         st.markdown("---")
         run_btn = st.button("Run Strategy", use_container_width=True, type="primary")
+        if st.button("Refresh Market Data", use_container_width=True):
+            fetch_data.clear()
+            fetch_multi.clear()
+            st.success("Market data cache cleared. Run strategy to fetch fresh prices.")
 
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
@@ -938,6 +942,13 @@ def main():
             trailing_stop_val = p["trailing_stop_pct"]
             min_hold_days = p["min_hold_days"]
             max_hold_days_val = p["max_hold_days"]
+
+            if start_date_str and end_date_str and start_date_str >= end_date_str:
+                st.error("Custom Start Date must be earlier than End Date.")
+                return
+            if int(ma_fast) >= int(ma_slow):
+                st.error("Fast MA must be strictly smaller than Slow MA.")
+                return
 
             config = BacktestConfig(
                 initial_capital=initial_capital,
@@ -1146,7 +1157,10 @@ def main():
                         "Total Return (%)": metrics.get("Total Return (%)", 0),
                         "CAGR (%)": metrics.get("CAGR (%)", 0),
                         "Sharpe Ratio": metrics.get("Sharpe Ratio", 0),
+                        "Calmar Ratio": metrics.get("Calmar Ratio", 0),
                         "Max Drawdown (%)": metrics.get("Max Drawdown (%)", 0),
+                        "VaR 95% (%)": metrics.get("VaR (95%) (%)", 0),
+                        "CVaR 95% (%)": metrics.get("CVaR (95%) (%)", 0),
                         "Total Costs (₹)": round(bt["total_costs"], 0),
                     },
                     {
@@ -1154,7 +1168,10 @@ def main():
                         "Total Return (%)": bm.get("Total Return (%)", 0),
                         "CAGR (%)": bm.get("CAGR (%)", 0),
                         "Sharpe Ratio": bm.get("Sharpe Ratio", 0),
+                        "Calmar Ratio": bm.get("Calmar Ratio", 0),
                         "Max Drawdown (%)": bm.get("Max Drawdown (%)", 0),
+                        "VaR 95% (%)": bm.get("VaR (95%) (%)", 0),
+                        "CVaR 95% (%)": bm.get("CVaR (95%) (%)", 0),
                         "Total Costs (₹)": round(baseline["total_costs"], 0),
                     },
                 ])
@@ -1195,6 +1212,20 @@ def main():
                 st.plotly_chart(
                     plot_rolling_risk(res["strat_returns"], res.get("bench_returns")),
                     use_container_width=True,
+                )
+                eq_export_df = pd.DataFrame({
+                    "equity": bt["equity"],
+                    "daily_return_pct": bt["equity"].pct_change().fillna(0.0) * 100.0,
+                }).join(
+                    signal_df[["Close", "signal", "signal_strength", "trend_regime", "vol_regime"]],
+                    how="left",
+                )
+                eq_export_df.index.name = "date"
+                st.download_button(
+                    "Download Equity & Signals CSV",
+                    data=eq_export_df.to_csv().encode("utf-8"),
+                    file_name=f"{ticker.replace('.NS', '')}_equity_signals.csv",
+                    mime="text/csv",
                 )
 
             with tabs[2]:
@@ -1610,6 +1641,13 @@ def main():
             risk_free_rate = p["risk_free_rate"]
             use_wilder_rsi = p["use_wilder_rsi"]
 
+            if start_date_str and end_date_str and start_date_str >= end_date_str:
+                st.error("Custom Start Date must be earlier than End Date.")
+                return
+            if int(ma_fast) >= int(ma_slow):
+                st.error("Fast MA must be strictly smaller than Slow MA.")
+                return
+
             if not cs_universe_tickers:
                 st.error("Please select or enter at least one ticker for Cross-Sectional mode.")
                 return
@@ -1821,6 +1859,17 @@ def main():
                 with pdd_col:
                     st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
                 st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
+                port_eq_export = pd.DataFrame({
+                    "equity": port_bt["equity"],
+                    "daily_return_pct": port_bt["returns"] * 100.0,
+                })
+                port_eq_export.index.name = "date"
+                st.download_button(
+                    "Export Portfolio Equity Curve (CSV)",
+                    data=port_eq_export.to_csv().encode("utf-8"),
+                    file_name="portfolio_equity_curve.csv",
+                    mime="text/csv",
+                )
                 if port_bt.get("rebalance_log"):
                     with st.expander("Portfolio Rebalance History"):
                         port_rebal_df = pd.DataFrame(port_bt["rebalance_log"])
