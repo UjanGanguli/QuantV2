@@ -47,6 +47,10 @@ Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
 - **Historical Weighted & Long-Short Backtests**: Simulates historical rebalanced portfolios for all weighting methods plus dollar-neutral top-N vs. bottom-N long-short portfolios with turnover costs, short-borrow drag, and rank hysteresis buffers.
 - **Newey-West HAC Information Coefficient**: Evaluates rolling Spearman rank correlation at 5d, 10d, and 20d forward horizons with autocorrelation-adjusted t-statistics.
 
+### Market News & Category Feed
+- **Categorized Financial News**: Browse recent headlines across `India Equities & Indices`, `Banking & Financials`, `IT & Technology`, `Energy, Metals & Autos`, `Pharma & Consumer`, `Global Markets & Macro`, and `Commodities & FX`, plus custom ticker/keyword filtering and CSV export.
+- **Stock & Sector News Tab**: Available directly inside Single-Stock analysis alongside benchmark/backtest tabs.
+
 ## Quick Start
 
 ### Prerequisites
@@ -202,7 +206,8 @@ QuantV2/
 │   ├── __init__.py            # View package exports
 │   ├── helpers.py             # Metric card rendering helpers
 │   ├── single_stock.py        # Single-Stock workflow and dashboard tabs
-│   └── cross_sectional.py     # Cross-Sectional portfolio analytics and L/S views
+│   ├── cross_sectional.py     # Cross-Sectional portfolio analytics and L/S views
+│   └── news.py                # Stock market and category news views
 ├── pyproject.toml             # Ruff and pytest project configuration
 ├── requirements.txt           # Runtime Python dependencies
 ├── requirements-dev.txt       # Development and testing dependencies

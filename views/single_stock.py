@@ -20,9 +20,15 @@ from charts import (
     plot_walk_forward_equity,
     plot_walk_forward_results,
 )
-from data_layer import fetch_data
+from data_layer import (
+    SECTOR_TO_NEWS_CATEGORY,
+    fetch_category_news,
+    fetch_data,
+    fetch_ticker_news,
+)
 from quant_engine import (
     BENCHMARK_TICKER,
+    STOCK_SECTORS,
     STOCK_UNIVERSE,
     BacktestConfig,
     bootstrap_sharpe_ci,
@@ -38,6 +44,7 @@ from quant_engine import (
     run_walk_forward,
 )
 from views.helpers import render_metric_card
+from views.news import render_news_cards
 
 
 def handle_single_stock_mode(
@@ -330,6 +337,7 @@ def _render_single_stock_results(res: dict, slippage: int, commission: int) -> N
         "Significance Tests",
         "Trade Log",
         "How It Works",
+        "Stock & Sector News",
     ])
 
     with tabs[0]:
@@ -687,6 +695,26 @@ def _render_single_stock_results(res: dict, slippage: int, commission: int) -> N
         <strong>Cost Drag:</strong> Total transaction costs as a percentage of starting capital.
         </div>
         """, unsafe_allow_html=True)
+
+    with tabs[11]:
+        st.markdown("##### Stock & Sector News")
+        sector = STOCK_SECTORS.get(ticker, "")
+        related_cat = SECTOR_TO_NEWS_CATEGORY.get(sector, "India Equities & Indices")
+        stock_items = fetch_ticker_news(ticker, category=f"{ticker.replace('.NS', '')} News", max_items=6)
+        cat_items = fetch_category_news(related_cat, limit=8)
+        combined = []
+        seen = set()
+        for item in stock_items + cat_items:
+            dedup_key = item["link"] or item["title"].lower()
+            if dedup_key not in seen:
+                seen.add(dedup_key)
+                combined.append(item)
+        st.caption(f"Direct headlines for {STOCK_UNIVERSE.get(ticker, ticker)} and category: {related_cat}")
+        render_news_cards(
+            combined,
+            empty_message="No recent news items available for this ticker or sector.",
+            csv_filename=f"{ticker.replace('.NS', '')}_news.csv",
+        )
 
     st.markdown("---")
     latest = signal_df.iloc[-1]
