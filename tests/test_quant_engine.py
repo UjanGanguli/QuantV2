@@ -381,4 +381,38 @@ def test_wilder_rsi_integer_shares_and_intraday_low_stop():
     assert any(t["reason"] == "ATR_STOP" for t in sells)
 
 
+def test_var_cvar_metrics_and_portfolio_vol_targeting_and_wilder_universe():
+    rng = np.random.default_rng(11)
+    rets = pd.Series(rng.normal(0.0005, 0.02, 300), index=pd.bdate_range("2023-01-02", periods=300))
+    eq = 100_000.0 * (1.0 + rets).cumprod()
+    m = compute_metrics(eq, initial_capital=100_000.0)
+    assert "VaR (95%) (%)" in m
+    assert "CVaR (95%) (%)" in m
+    assert m["CVaR (95%) (%)"] <= m["VaR (95%) (%)"] < 0.0
+
+    tickers = list(STOCK_UNIVERSE.keys())[:6]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0004, vol=0.028, seed=300 + idx)
+        for idx, t in enumerate(tickers)
+    }
+
+    p_wilder = preprocess_universe(universe, min_bars=60, use_wilder_rsi=True)
+    p_sma = preprocess_universe(universe, min_bars=60, use_wilder_rsi=False)
+    sample_t = tickers[0]
+    assert not np.allclose(p_wilder[sample_t]["RSI"].values, p_sma[sample_t]["RSI"].values)
+
+    bt_unscaled = run_portfolio_backtest(
+        universe, top_n=3, method="equal_weight", rebalance_freq=20,
+        preprocessed_universe=p_wilder, target_vol=None, regime_scale=False,
+    )
+    bt_targeted = run_portfolio_backtest(
+        universe, top_n=3, method="equal_weight", rebalance_freq=20,
+        preprocessed_universe=p_wilder, target_vol=0.10, max_leverage=1.0, regime_scale=True,
+    )
+    assert bt_targeted["avg_exposure_pct"] < bt_unscaled["avg_exposure_pct"]
+    assert bt_targeted["metrics"]["Ann. Volatility (%)"] <= bt_unscaled["metrics"]["Ann. Volatility (%)"]
+    assert all("exposure_pct" in row for row in bt_targeted["rebalance_log"])
+
+
+
 
