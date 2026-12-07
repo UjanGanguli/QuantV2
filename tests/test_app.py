@@ -12,6 +12,8 @@ if "yfinance" not in sys.modules:
     sys.modules["yfinance"] = MagicMock()
 
 import app
+import charts
+import data_layer
 from quant_engine import (
     BacktestConfig,
     bootstrap_sharpe_ci,
@@ -30,32 +32,32 @@ from tests.test_quant_engine import make_synthetic_ohlcv
 
 
 def test_fetch_data_handles_multiindex_and_empty():
-    app.fetch_data.clear()
+    data_layer.fetch_data.clear()
     raw = make_synthetic_ohlcv(n_days=140, seed=11)
     multi_cols = pd.MultiIndex.from_product([raw.columns, ["RELIANCE.NS"]])
     multi_df = pd.DataFrame(raw.values, index=raw.index, columns=multi_cols)
 
-    with patch.object(app.yf, "download", return_value=multi_df) as mock_dl:
-        out = app.fetch_data("RELIANCE.NS", period="1y")
+    with patch.object(data_layer.yf, "download", return_value=multi_df) as mock_dl:
+        out = data_layer.fetch_data("RELIANCE.NS", period="1y")
         mock_dl.assert_called_once()
         assert list(out.columns) == ["Open", "High", "Low", "Close", "Volume"]
         assert len(out) == 140
 
-    app.fetch_data.clear()
-    with patch.object(app.yf, "download", return_value=pd.DataFrame()):
-        empty_out = app.fetch_data("INVALID.NS", period="1y")
+    data_layer.fetch_data.clear()
+    with patch.object(data_layer.yf, "download", return_value=pd.DataFrame()):
+        empty_out = data_layer.fetch_data("INVALID.NS", period="1y")
         assert empty_out.empty
 
 
 def test_fetch_multi_batch_and_fallback():
-    app.fetch_multi.clear()
-    app.fetch_data.clear()
+    data_layer.fetch_multi.clear()
+    data_layer.fetch_data.clear()
     t1_df = make_synthetic_ohlcv(n_days=150, seed=1)
     t2_df = make_synthetic_ohlcv(n_days=150, seed=2)
     batch_df = pd.concat({"TCS.NS": t1_df}, axis=1)
 
-    with patch.object(app.yf, "download", side_effect=[batch_df, t2_df]):
-        res = app.fetch_multi(["TCS.NS", "INFY.NS"], period="1y")
+    with patch.object(data_layer.yf, "download", side_effect=[batch_df, t2_df]):
+        res = data_layer.fetch_multi(["TCS.NS", "INFY.NS"], period="1y")
         assert set(res.keys()) == {"TCS.NS", "INFY.NS"}
         assert len(res["TCS.NS"]) == 150
         assert len(res["INFY.NS"]) == 150
@@ -71,48 +73,48 @@ def test_plotly_chart_builders_return_figures():
     bench_eq = bench_eq / bench_eq.iloc[0] * 100_000.0
     bench_rets = bench_eq.pct_change().dropna()
 
-    assert isinstance(app.plot_candlestick_with_signals(sig_df, bt["signals"]), go.Figure)
-    assert isinstance(app.plot_equity_curve(bt["equity"], bench_eq, bt["equity"], "Base"), go.Figure)
-    assert isinstance(app.plot_drawdown(bt["equity"]), go.Figure)
-    assert isinstance(app.plot_monthly_returns(bt["equity"]), go.Figure)
-    assert isinstance(app.plot_rolling_risk(strat_rets, bench_rets, window=30), go.Figure)
-    assert isinstance(app.plot_mc_cone(sig_df["returns"].values, 1000.0, horizon=20, n_sims=50), go.Figure)
-    assert isinstance(app.plot_factor_heatmap(sig_df), go.Figure)
-    assert isinstance(app.plot_regime_timeline(sig_df), go.Figure)
+    assert isinstance(charts.plot_candlestick_with_signals(sig_df, bt["signals"]), go.Figure)
+    assert isinstance(charts.plot_equity_curve(bt["equity"], bench_eq, bt["equity"], "Base"), go.Figure)
+    assert isinstance(charts.plot_drawdown(bt["equity"]), go.Figure)
+    assert isinstance(charts.plot_monthly_returns(bt["equity"]), go.Figure)
+    assert isinstance(charts.plot_rolling_risk(strat_rets, bench_rets, window=30), go.Figure)
+    assert isinstance(charts.plot_mc_cone(sig_df["returns"].values, 1000.0, horizon=20, n_sims=50), go.Figure)
+    assert isinstance(charts.plot_factor_heatmap(sig_df), go.Figure)
+    assert isinstance(charts.plot_regime_timeline(sig_df), go.Figure)
 
     boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=100, seed=42)
-    assert isinstance(app.plot_sharpe_bootstrap(boot["distribution"], boot["ci_low"], boot["ci_high"], boot["sharpe_mean"]), go.Figure)
+    assert isinstance(charts.plot_sharpe_bootstrap(boot["distribution"], boot["ci_low"], boot["ci_high"], boot["sharpe_mean"]), go.Figure)
 
     wf = run_walk_forward(sig_df, cfg, n_folds=3)
-    assert isinstance(app.plot_walk_forward_results(wf), go.Figure)
-    assert isinstance(app.plot_walk_forward_equity(wf, 100_000.0), go.Figure)
+    assert isinstance(charts.plot_walk_forward_results(wf), go.Figure)
+    assert isinstance(charts.plot_walk_forward_equity(wf, 100_000.0), go.Figure)
 
     fcorr = compute_factor_correlations(sig_df)
-    assert isinstance(app.plot_factor_correlation_matrix(fcorr["static"]), go.Figure)
-    assert isinstance(app.plot_rolling_factor_correlations(fcorr["rolling"]), go.Figure)
+    assert isinstance(charts.plot_factor_correlation_matrix(fcorr["static"]), go.Figure)
+    assert isinstance(charts.plot_rolling_factor_correlations(fcorr["rolling"]), go.Figure)
 
     sens = cost_sensitivity_analysis(sig_df, cfg, cost_range_bps=[0, 25, 50])
     be = find_breakeven_cost(sens)
-    assert isinstance(app.plot_cost_sensitivity(sens, be), go.Figure)
+    assert isinstance(charts.plot_cost_sensitivity(sens, be), go.Figure)
 
     universe = {f"STK{i}.NS": make_synthetic_ohlcv(n_days=220, seed=30 + i) for i in range(6)}
     ic = compute_rolling_ic(universe, forward_days=[5], rolling_window=20)
-    assert isinstance(app.plot_rolling_ic(ic), go.Figure)
+    assert isinstance(charts.plot_rolling_ic(ic), go.Figure)
     ls = run_long_short_backtest(universe, top_n=2, bottom_n=2, rebalance_freq=15)
-    assert isinstance(app.plot_long_short_equity(ls), go.Figure)
-    assert isinstance(app.plot_ls_monthly_returns(ls["ls_returns"]), go.Figure)
+    assert isinstance(charts.plot_long_short_equity(ls), go.Figure)
+    assert isinstance(charts.plot_ls_monthly_returns(ls["ls_returns"]), go.Figure)
 
 
 def test_fetch_multi_partial_columns_falls_back_cleanly():
-    app.fetch_multi.clear()
-    app.fetch_data.clear()
+    data_layer.fetch_multi.clear()
+    data_layer.fetch_data.clear()
     partial_df = make_synthetic_ohlcv(n_days=150, seed=3)[["Open", "Close"]]
     full_tcs = make_synthetic_ohlcv(n_days=150, seed=4)
     full_infy = make_synthetic_ohlcv(n_days=150, seed=5)
     batch_df = pd.concat({"TCS.NS": partial_df, "INFY.NS": full_infy}, axis=1)
 
-    with patch.object(app.yf, "download", side_effect=[batch_df, full_tcs]):
-        res = app.fetch_multi(["TCS.NS", "INFY.NS"], period="1y")
+    with patch.object(data_layer.yf, "download", side_effect=[batch_df, full_tcs]):
+        res = data_layer.fetch_multi(["TCS.NS", "INFY.NS"], period="1y")
         assert set(res.keys()) == {"TCS.NS", "INFY.NS"}
         assert list(res["TCS.NS"].columns) == ["Open", "High", "Low", "Close", "Volume"]
 
@@ -172,6 +174,59 @@ def test_streamlit_app_cross_sectional_run_mocked():
         assert res["mode"] == "cross_sectional"
         assert len(res["port_bt"]["rebalance_log"]) >= 1
         assert "avg_exposure_pct" in res["port_bt"]
+
+
+def test_preset_round_trip_and_guards_and_cache_refresh():
+    preset = {
+        "mode": "Cross-Sectional",
+        "top_n": 4,
+        "port_method": "risk_parity",
+        "max_sector_pct": 0.4,
+        "rank_buffer": 3,
+        "cs_regime_scale": True,
+        "use_custom_dates": True,
+        "start_date": "2022-01-03",
+        "end_date": "2024-06-28",
+        "ma_fast": 15,
+        "ma_slow": 60,
+        "target_vol": 0.12,
+        "max_position": 0.80,
+        "use_wilder_rsi": False,
+        "risk_free_rate": 0.055,
+    }
+    fake_state = {}
+    with patch.object(app.st, "session_state", fake_state):
+        app.sync_preset_to_session_state(preset)
+
+    assert fake_state["w_mode"] == "Cross-Sectional"
+    assert fake_state["w_top_n"] == 4
+    assert fake_state["w_port_method"] == "risk_parity"
+    assert fake_state["w_max_sector_pct_num"] == 40
+    assert fake_state["w_cs_regime_scale"] is True
+    assert fake_state["w_target_vol_pct"] == 12
+    assert fake_state["w_max_position_pct"] == 80
+    assert fake_state["w_use_wilder_rsi"] is False
+    assert fake_state["w_risk_free_rate_pct"] == 5.5
+
+    overrides = app._apply_preset_overrides({"ma_fast": 20, "ma_slow": 50, "use_wilder_rsi": True}, preset)
+    assert overrides["ma_fast"] == 15
+    assert overrides["ma_slow"] == 60
+    assert overrides["use_wilder_rsi"] is False
+    assert overrides["start_date"] == "2022-01-03"
+
+    # Guard tests in AppTest: Fast MA >= Slow MA blocks execution, Refresh button clears caches
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=20)
+    at.sidebar.number_input(key="w_ma_fast").set_value(50).run(timeout=15)
+    at.sidebar.number_input(key="w_ma_slow").set_value(20).run(timeout=15)
+    run_btn = [b for b in at.sidebar.button if b.label == "Run Strategy"][0]
+    run_btn.click().run(timeout=20)
+    assert any("Fast MA must be strictly smaller" in e.value for e in at.error)
+
+    refresh_btn = [b for b in at.sidebar.button if b.label == "Refresh Market Data"][0]
+    refresh_btn.click().run(timeout=20)
+    assert any("cache cleared" in s.value.lower() for s in at.success)
 
 
 def test_no_emojis_or_pictographs_in_repo_files():
