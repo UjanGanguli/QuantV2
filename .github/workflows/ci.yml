@@ -26,6 +26,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Lint check
+        run: python -m ruff check quant_engine.py app.py tests/
+
       - name: Compile check
         run: python -m py_compile quant_engine.py app.py
 

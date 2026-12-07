@@ -33,15 +33,15 @@ Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
 ### Single-Stock Research Mode
 - **Graded Multi-Factor Scoring**: Continuous factor scores across momentum, mean reversion, and volume breakout rather than strictly binary triggers.
 - **Regime-Aware Execution**: Classifies each trading day into trend and volatility regimes to scale signal strength and dynamically adjust exit thresholds.
-- **Next-Bar Execution & Stop Controls**: Supports `next_open` (default), `next_close`, and `same_close` fill timing alongside ATR hard stops, trailing stops, minimum holding bars, and maximum holding-bar caps.
-- **Volatility-Targeted Position Sizing**: Scales position size inversely with 20-day realized volatility while enforcing cash bounds on entry.
+- **Next-Bar Execution & Stop Controls**: Supports `next_open` (default), `next_close`, and `same_close` fill timing alongside intraday `Low`/`High` ATR hard stops, trailing stops, minimum holding bars, and maximum holding-bar caps.
+- **Whole-Share & Volatility-Targeted Sizing**: Scales position size inversely with 20-day realized volatility while enforcing cash bounds on entry and optional whole-share integer quantities (`integer_shares`) for NSE equity delivery.
 - **Execution Cost & NSE Statutory Charges**: Models brokerage commission, base slippage, square-root market impact (`adv * price`), and optional NSE delivery statutory charges (STT, exchange/SEBI fees, buyer stamp duty, and GST).
 - **Walk-Forward Optimization**: Performs in-sample parameter grid selection on each training slice and evaluates out-of-sample folds.
 - **Statistical Significance Testing**: Runs circular block bootstrap confidence intervals with Deflated Sharpe Ratio p-values and sign-flip permutation tests against Stock Buy & Hold or Nifty 50 (`^NSEI`).
-- **Diagnostics & Exports**: Factor correlation matrices, 11-level transaction cost sensitivity with breakeven estimation, baseline run pinning/overlay, and CSV/JSON exports.
+- **Diagnostics, Presets & Exports**: Factor correlation matrices, 11-level transaction cost sensitivity with breakeven estimation, stitched Walk-Forward OOS equity, drawdown duration metrics, rolling 60-day Sharpe/Beta charts, baseline run pinning/overlay, JSON preset import/export, and CSV/JSON exports.
 
 ### Cross-Sectional Portfolio Mode
-- **Customizable Universe & Health Reporting**: Select from the 20 pre-configured NSE stocks, add custom NSE tickers, and view warnings for any skipped symbols.
+- **Customizable Universe Presets & Health Reporting**: Pick sector/basket presets (`UNIVERSE_PRESETS`), customize the 20 pre-configured NSE stocks, add custom NSE tickers, and view warnings for any skipped symbols.
 - **Cross-Sectional Standardization**: Combines rule scores with continuous cross-sectional percentile ranks to prevent zero-score ties.
 - **Portfolio Optimization & Sector Caps**: Supports `inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, and `risk_parity` (using shrunk covariance) with `apply_sector_cap` and sector exposure breakdowns.
 - **Historical Weighted & Long-Short Backtests**: Simulates historical rebalanced portfolios for all weighting methods plus dollar-neutral top-N vs. bottom-N long-short portfolios with turnover costs, short-borrow drag, and rank hysteresis buffers.
@@ -90,6 +90,7 @@ The interactive dashboard will open in your browser at `http://localhost:8501`.
 ### Running Tests
 
 ```bash
+python -m ruff check quant_engine.py app.py tests/
 python -m py_compile quant_engine.py app.py
 python -m pytest -v
 ```
@@ -97,7 +98,7 @@ python -m pytest -v
 ## Quantitative Methodology
 
 ### 1. Feature Engineering (`compute_features`)
-Daily corporate-action-adjusted (`auto_adjust=True`) OHLCV series are fetched via `yfinance` and transformed into log returns, dual moving averages (`ma_fast`, `ma_slow`, `ma_spread`), 14-period RSI, 20d/60d annualized volatility and `vol_regime_ratio`, 20-day volume Z-score and `adv_20d`, 12/26/9 MACD, 20-day Bollinger Bands (`BB_width`, `BB_pctB`), 14-period ATR (`ATR`, `ATR_pct`), 60-day rolling Sharpe, and 60-day return skewness.
+Daily corporate-action-adjusted (`auto_adjust=True`) OHLCV series are fetched via `yfinance` and transformed into log returns, dual moving averages (`ma_fast`, `ma_slow`, `ma_spread`), 14-period Wilder EMA RSI (with optional SMA mode), 20d/60d annualized volatility and `vol_regime_ratio`, 20-day volume Z-score and `adv_20d`, 12/26/9 MACD, 20-day Bollinger Bands (`BB_width`, `BB_pctB`), 14-period ATR (`ATR`, `ATR_pct`), 60-day rolling Sharpe, and 60-day return skewness.
 
 ### 2. Regime Detection (`detect_regime`)
 - **Trend Regime**: `bull` (`Close > ma_slow` and 60d return `> 0`), `bear` (`Close < ma_slow` and 60d return `< 0`), or `neutral`.
@@ -188,6 +189,7 @@ QuantV2/
 │       ├── ci.yml             # Syntax check and pytest CI workflow
 │       └── codeql.yml         # CodeQL Python security analysis
 ├── tests/
+│   ├── test_app.py            # Mocked data layer, Plotly chart, and AppTest smoke tests
 │   └── test_quant_engine.py   # Offline unit tests for quant_engine
 ├── app.py                     # Streamlit UI, batch data caching, and Plotly charts
 ├── quant_engine.py            # Core quantitative signal, risk, backtest, and stats engine

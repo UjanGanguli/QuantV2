@@ -10,15 +10,14 @@
 
 import json
 import logging
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
-import yfinance as yf
 from typing import Dict
 
-logger = logging.getLogger(__name__)
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import streamlit as st
+import yfinance as yf
 
 from quant_engine import (
     BENCHMARK_TICKER,
@@ -26,22 +25,17 @@ from quant_engine import (
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
     BacktestConfig,
-    RegimeState,
-    apply_sector_cap,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
     compute_features,
     compute_metrics,
-    compute_position_size,
     compute_rolling_ic,
     construct_portfolio_weights,
     cost_sensitivity_analysis,
     detect_regime,
-    estimate_execution_cost,
     find_breakeven_cost,
     generate_signals,
     monte_carlo_cone,
-    monte_carlo_exit_vectorized,
     normalize_nse_ticker,
     permutation_test_alpha,
     preprocess_universe,
@@ -51,6 +45,8 @@ from quant_engine import (
     run_portfolio_backtest,
     run_walk_forward,
 )
+
+logger = logging.getLogger(__name__)
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -475,7 +471,6 @@ def plot_regime_timeline(df):
     recent = df.tail(252).copy()  # last year
 
     regime_colors = {"bull": "#00e88f", "bear": "#ff4757", "neutral": "#5b7fff"}
-    vol_colors = {"low_vol": "#00e88f", "normal": "#ffb347", "high_vol": "#ff4757"}
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
         row_heights=[0.6, 0.4], subplot_titles=["Price + Trend Regime", "Volatility Regime"])
@@ -973,7 +968,7 @@ def main():
 
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
 
     if not run_btn and "results_v2" not in st.session_state:
         st.markdown("###")
@@ -1522,7 +1517,6 @@ def main():
                         avg_win = np.mean([t["pnl_pct"] for t in sells if t.get("pnl_pct", 0) > 0]) if wins else 0
                         avg_loss = np.mean([t["pnl_pct"] for t in sells if t.get("pnl_pct", 0) <= 0]) if losses else 0
                         avg_hold = np.mean([t.get("hold_days", 0) for t in sells])
-                        total_cost_trades = sum(t.get("cost", 0) for t in bt["trades"])
 
                         tc1, tc2, tc3, tc4 = st.columns(4)
                         tc1.metric("Total Round-Trips", len(sells))
@@ -1715,7 +1709,6 @@ def main():
             res = st.session_state["results_v2"]
             rank_df = res["rank_df"]
             weights = res["weights"]
-            top_n_val = res["top_n"]
             alloc_capital = res.get("initial_capital", initial_capital)
             skipped = res.get("skipped_tickers", [])
             if skipped:
