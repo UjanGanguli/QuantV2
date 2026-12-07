@@ -879,6 +879,8 @@ def sync_preset_to_session_state(preset: dict) -> None:
         st.session_state["w_rebal_freq"] = _clamp_int(preset["rebal_freq"], 5, 60)
     if "run_ic" in preset:
         st.session_state["w_run_ic"] = bool(preset["run_ic"])
+    if "cs_regime_scale" in preset:
+        st.session_state["w_cs_regime_scale"] = bool(preset["cs_regime_scale"])
     if preset.get("period") in ("1y", "2y", "5y"):
         st.session_state["w_period"] = preset["period"]
     if "use_custom_dates" in preset:
@@ -1010,6 +1012,7 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
         ("bottom_n", int),
         ("rebal_freq", int),
         ("run_ic", bool),
+        ("cs_regime_scale", bool),
         ("period", str),
         ("wf_folds", int),
     ):
@@ -1076,6 +1079,7 @@ def main():
             bottom_n = int(st.session_state.get("w_bottom_n", 5))
             rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
             run_ic = bool(st.session_state.get("w_run_ic", True))
+            cs_regime_scale = bool(st.session_state.get("w_cs_regime_scale", False))
         else:
             st.markdown("##### Portfolio Settings")
             universe_preset = st.selectbox(
@@ -1116,6 +1120,7 @@ def main():
                 bottom_n = int(st.session_state.get("w_bottom_n", 5))
                 rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
             run_ic = st.toggle("Information Coefficient Analysis", value=True, key="w_run_ic")
+            cs_regime_scale = st.toggle("Regime Exposure Scaling", value=False, key="w_cs_regime_scale")
             selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
             benchmark_choice = st.session_state.get("w_benchmark_choice", "Buy & Hold (Stock)")
 
@@ -1237,6 +1242,7 @@ def main():
                 "bottom_n": int(bottom_n),
                 "rebal_freq": int(rebal_freq),
                 "run_ic": bool(run_ic),
+                "cs_regime_scale": bool(cs_regime_scale),
                 "period": period,
                 "use_custom_dates": bool(use_custom_dates),
                 "start_date": start_date_str,
@@ -1552,8 +1558,14 @@ def main():
                 cost_drag = bt['total_costs'] / config.initial_capital * 100
                 st.markdown(render_metric_card("Cost Drag", f"{cost_drag:.2f}%", "metric-negative"), unsafe_allow_html=True)
             with cost_col3:
-                st.markdown(render_metric_card("Max DD Days", f"{metrics.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+                st.markdown(render_metric_card("VaR (95% / 1d)", f"{metrics.get('VaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
             with cost_col4:
+                st.markdown(render_metric_card("CVaR (95% / 1d)", f"{metrics.get('CVaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+
+            dd_dur1, dd_dur2, _, _ = st.columns(4)
+            with dd_dur1:
+                st.markdown(render_metric_card("Max DD Days", f"{metrics.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+            with dd_dur2:
                 st.markdown(render_metric_card("Avg DD Days", f"{metrics.get('Avg Drawdown Days', 0):.1f}", "metric-neutral"), unsafe_allow_html=True)
 
             # Baseline comparison controls
@@ -1996,6 +2008,10 @@ def main():
                 "bottom_n": bottom_n,
                 "rebal_freq": rebal_freq,
                 "run_ic": run_ic,
+                "cs_regime_scale": cs_regime_scale,
+                "use_vol_sizing": use_vol_sizing,
+                "target_vol": target_vol,
+                "max_position": max_position,
                 "ma_fast": ma_fast,
                 "ma_slow": ma_slow,
                 "wt_mom": wt_mom,
@@ -2022,6 +2038,10 @@ def main():
             bottom_n = p["bottom_n"]
             rebal_freq = p["rebal_freq"]
             run_ic = p["run_ic"]
+            cs_regime_scale = p["cs_regime_scale"]
+            use_vol_sizing = p["use_vol_sizing"]
+            target_vol = p["target_vol"]
+            max_position = p["max_position"]
             ma_fast = p["ma_fast"]
             ma_slow = p["ma_slow"]
             wt_mom = p["wt_mom"]
@@ -2061,6 +2081,9 @@ def main():
                     quality_filter=quality_filter, regime_aware=regime_aware,
                     preprocessed_universe=preprocessed,
                     use_wilder_rsi=use_wilder_rsi,
+                    target_vol=(target_vol if use_vol_sizing else None),
+                    max_leverage=max_position,
+                    regime_scale=cs_regime_scale,
                 )
 
             if rank_df.empty:
@@ -2081,6 +2104,9 @@ def main():
                     max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
                     preprocessed_universe=preprocessed,
                     use_wilder_rsi=use_wilder_rsi,
+                    target_vol=(target_vol if use_vol_sizing else None),
+                    max_leverage=max_position,
+                    regime_scale=cs_regime_scale,
                 )
 
             # IC Analysis
@@ -2227,12 +2253,16 @@ def main():
                 p2.metric("Portfolio Sharpe", f"{pm.get('Sharpe Ratio', 0):.2f}")
                 p3.metric("Portfolio Max DD", f"{pm.get('Max Drawdown (%)', 0):.1f}%")
                 p4.metric("Rebalances", f"{port_bt.get('n_rebalances', 0)}")
+                pr1, pr2, pr3, pr4 = st.columns(4)
+                pr1.metric("VaR (95% / 1d)", f"{pm.get('VaR (95%) (%)', 0):+.2f}%")
+                pr2.metric("CVaR (95% / 1d)", f"{pm.get('CVaR (95%) (%)', 0):+.2f}%")
+                pr3.metric("Avg Exposure", f"{port_bt.get('avg_exposure_pct', 100.0):.1f}%")
+                pr4.metric("Max DD Days", f"{pm.get('Max Drawdown Days', 0)}")
                 if "Alpha (ann.)" in pm:
-                    pb1, pb2, pb3, pb4 = st.columns(4)
+                    pb1, pb2, pb3, _ = st.columns(4)
                     pb1.metric("Beta vs Nifty 50", f"{pm.get('Beta', 0):.2f}")
                     pb2.metric("Alpha vs Nifty 50", f"{pm.get('Alpha (ann.)', 0):+.2f}%")
                     pb3.metric("Info Ratio", f"{pm.get('Information Ratio', 0):.2f}")
-                    pb4.metric("Max DD Days", f"{pm.get('Max Drawdown Days', 0)}")
                 peq_col, pdd_col = st.columns([1, 1])
                 with peq_col:
                     st.plotly_chart(plot_equity_curve(port_bt["equity"], nifty_bench), use_container_width=True)

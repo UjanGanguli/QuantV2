@@ -1292,6 +1292,10 @@ def compute_metrics(
     p5 = abs(np.percentile(returns, 5))
     tail_ratio = p95 / p5 if p5 > 0 else float("inf")
 
+    var_95 = float(np.percentile(returns, 5))
+    tail_losses = returns[returns <= var_95]
+    cvar_95 = float(tail_losses.mean()) if len(tail_losses) > 0 else var_95
+
     ann_vol = returns.std() * np.sqrt(252)
 
     metrics = {
@@ -1307,6 +1311,8 @@ def compute_metrics(
         "Daily Win Rate (%)": round(float(win_rate), 1),
         "Profit Factor": round(float(profit_factor), 2),
         "Tail Ratio": round(float(tail_ratio), 2),
+        "VaR (95%) (%)": round(var_95 * 100.0, 2),
+        "CVaR (95%) (%)": round(cvar_95 * 100.0, 2),
     }
 
     if benchmark_returns is not None:
@@ -1702,10 +1708,14 @@ def run_portfolio_backtest(
     max_sector_weight: Optional[float] = None,
     preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
     use_wilder_rsi: bool = True,
+    target_vol: Optional[float] = None,
+    max_leverage: float = 1.0,
+    regime_scale: bool = False,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
-    `equal_weight`, `inverse_vol`, `signal_weighted`, `min_variance`, and `risk_parity`.
+    `equal_weight`, `inverse_vol`, `signal_weighted`, `min_variance`, and `risk_parity`,
+    with optional portfolio volatility targeting and universe regime exposure scaling.
     """
     processed = (
         preprocessed_universe
@@ -1732,6 +1742,8 @@ def run_portfolio_backtest(
     port_dates = []
     prev_weights: Dict[str, float] = {}
     rebalance_log = []
+    exposures = []
+    regime_multipliers = {"bull": 1.0, "neutral": 0.75, "bear": 0.45}
 
     for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
         rebal_date = ref_dates[i]
@@ -1756,14 +1768,43 @@ def run_portfolio_backtest(
         if not w_map:
             continue
 
-        all_tickers = set(prev_weights) | set(w_map)
-        turnover = 0.5 * sum(abs(w_map.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
-        prev_weights = w_map
+        vol_scale = 1.0
+        if target_vol is not None and target_vol > 0:
+            asset_rets = pd.DataFrame({
+                t: df.loc[:rebal_date, "Close"].pct_change().tail(20)
+                for t, df in sub_universe.items() if t in w_map
+            }).dropna(how="all").fillna(0.0)
+            if len(asset_rets) >= 10:
+                w_vec = np.array([w_map.get(c, 0.0) for c in asset_rets.columns], dtype=float)
+                port_daily_hist = asset_rets.values @ w_vec
+                hist_vol = float(np.std(port_daily_hist) * np.sqrt(252))
+                if hist_vol > 0:
+                    vol_scale = min(max_leverage, target_vol / hist_vol)
+
+        reg_mult = 1.0
+        if regime_scale:
+            reg_vals = [
+                regime_multipliers.get(str(df.loc[rebal_date, "trend_regime"]), 0.75)
+                for df in processed.values()
+                if rebal_date in df.index and "trend_regime" in df.columns
+            ]
+            if reg_vals:
+                reg_mult = float(np.mean(reg_vals))
+
+        exposure = max(0.0, min(max_leverage, vol_scale * reg_mult))
+        exposures.append(exposure)
+        scaled_w = {t: w * exposure for t, w in w_map.items()}
+        target_sum = sum(scaled_w.values())
+
+        all_tickers = set(prev_weights) | set(scaled_w)
+        turnover = 0.5 * sum(abs(scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
+        prev_weights = scaled_w
         rebal_cost = turnover * 2.0 * (cost_bps / 10000.0)
 
         rebalance_log.append({
             "date": rebal_date.strftime("%Y-%m-%d"),
-            "holdings": ", ".join(f"{t.replace('.NS', '')} ({w * 100:.0f}%)" for t, w in w_map.items()),
+            "holdings": ", ".join(f"{t.replace('.NS', '')} ({w * 100:.0f}%)" for t, w in scaled_w.items()),
+            "exposure_pct": round(exposure * 100.0, 1),
             "turnover_pct": round(turnover * 100.0, 1),
         })
 
@@ -1772,15 +1813,15 @@ def run_portfolio_backtest(
             d1 = ref_dates[j + 1]
             day_ret = 0.0
             valid_w = 0.0
-            for t, w in w_map.items():
+            for t, w in scaled_w.items():
                 df = processed[t]
                 if d0 in df.index and d1 in df.index:
                     r = float(df.loc[d1, "Close"] / df.loc[d0, "Close"] - 1.0)
                     day_ret += w * r
                     valid_w += w
             if valid_w > 0:
-                if valid_w < 1.0:
-                    day_ret /= valid_w
+                if valid_w < target_sum - 1e-9:
+                    day_ret *= target_sum / valid_w
                 if day_offset == 0:
                     day_ret -= rebal_cost
                 port_returns.append(day_ret)
@@ -1800,5 +1841,6 @@ def run_portfolio_backtest(
         "rebalance_log": rebalance_log,
         "method": method,
         "n_rebalances": len(rebalance_log),
+        "avg_exposure_pct": round(float(np.mean(exposures) * 100.0), 1) if exposures else 100.0,
     }
 
