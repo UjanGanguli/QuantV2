@@ -1,6 +1,6 @@
 # QuantEngine v2 - Multi-Factor Quantitative Strategy Lab
 
-A quantitative trading research and backtesting application built with Streamlit and Plotly for NSE (National Stock Exchange of India) large-cap equities. QuantEngine v2 combines graded multi-factor signals, trend and volatility regime detection, volatility-targeted position sizing, square-root market impact modeling, walk-forward validation, statistical significance testing, and cross-sectional long-short portfolio analytics.
+A quantitative trading research and backtesting application built with Streamlit and Plotly for NSE (National Stock Exchange of India) equities. QuantEngine v2 combines graded multi-factor signals, trend and volatility regime detection, volatility-targeted position sizing, square-root market impact and NSE statutory cost modeling, walk-forward parameter optimization, block-bootstrap and HAC significance testing, and cross-sectional portfolio analytics.
 
 ## Table of Contents
 
@@ -13,42 +13,44 @@ A quantitative trading research and backtesting application built with Streamlit
 - [Performance Metrics](#performance-metrics)
 - [Stock Universe](#stock-universe)
 - [Project Structure](#project-structure)
+- [Security](#security)
 - [Disclaimer](#disclaimer)
 - [License](#license)
 
 ## Architecture
 
 ```text
-Market Data (yfinance, 1d OHLCV)
+Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
   -> Feature Engineering (Returns, Dual MAs, RSI, Vol, Vol Z-Score, MACD, Bollinger, ATR, Rolling Sharpe, Skew)
     -> Regime Detection (Trend Regime: Bull/Bear/Neutral + Volatility Regime: Low/Normal/High)
       -> Multi-Factor Signal Generation (Graded Momentum + Mean Reversion + Volume + Quality/Regime Scaling)
-        -> Single-Stock Mode: Vol-Targeted Backtest + MC Exit + Walk-Forward + Bootstrap/Permutation Tests
-        -> Cross-Sectional Mode: Universe Ranking + Portfolio Weighting + Rolling IC + Long-Short Backtest
+        -> Single-Stock Mode: Next-Bar Execution + ATR/Trailing/Hold Exits + Walk-Forward + Block Bootstrap/Permutation Tests
+        -> Cross-Sectional Mode: Percentile-Ranked Universe + Portfolio Optimization + HAC IC + Long-Short & Weighted Backtests
 ```
 
 ## Key Capabilities
 
 ### Single-Stock Research Mode
 - **Graded Multi-Factor Scoring**: Continuous factor scores across momentum, mean reversion, and volume breakout rather than strictly binary triggers.
-- **Regime-Aware Execution**: Classifies each trading day into trend and volatility regimes to scale signal strength and dynamically tighten or loosen exit thresholds.
-- **Volatility-Targeted Position Sizing**: Scales position size inversely with 20-day realized volatility to maintain consistent portfolio risk exposure.
-- **Execution Cost & Market Impact Model**: Models fixed brokerage commission, base bid-ask slippage, and square-root market impact using 14-period ATR and 20-day average daily volume (ADV).
-- **Vectorized Monte Carlo Exits & Projections**: Uses bootstrapped historical daily returns for both exit checks and forward return cone visualizations.
-- **Walk-Forward Validation**: Evaluates out-of-sample performance across rolling folds to help detect parameter overfitting.
-- **Statistical Significance Testing**: Runs bootstrap confidence intervals for the Sharpe ratio (2,000 resamples) and sign-flip permutation tests for excess alpha over buy-and-hold (2,000 permutations).
-- **Diagnostics**: Factor correlation matrices (static and rolling) and 11-level transaction cost sensitivity analysis with breakeven cost estimation.
+- **Regime-Aware Execution**: Classifies each trading day into trend and volatility regimes to scale signal strength and dynamically adjust exit thresholds.
+- **Next-Bar Execution & Stop Controls**: Supports `next_open` (default), `next_close`, and `same_close` fill timing alongside ATR hard stops, trailing stops, minimum holding bars, and maximum holding-bar caps.
+- **Volatility-Targeted Position Sizing**: Scales position size inversely with 20-day realized volatility while enforcing cash bounds on entry.
+- **Execution Cost & NSE Statutory Charges**: Models brokerage commission, base slippage, square-root market impact (`adv * price`), and optional NSE delivery statutory charges (STT, exchange/SEBI fees, buyer stamp duty, and GST).
+- **Walk-Forward Optimization**: Performs in-sample parameter grid selection on each training slice and evaluates out-of-sample folds.
+- **Statistical Significance Testing**: Runs circular block bootstrap confidence intervals with Deflated Sharpe Ratio p-values and sign-flip permutation tests against Stock Buy & Hold or Nifty 50 (`^NSEI`).
+- **Diagnostics & Exports**: Factor correlation matrices, 11-level transaction cost sensitivity with breakeven estimation, baseline run pinning/overlay, and CSV/JSON exports.
 
 ### Cross-Sectional Portfolio Mode
-- **Universe Ranking**: Scores and ranks all 20 NSE stocks by latest composite signal strength.
-- **Portfolio Weighting**: Constructs top-N allocations using `inverse_vol`, `equal_weight`, or `signal_weighted` schemes.
-- **Information Coefficient (IC) Analysis**: Computes rolling Spearman rank correlation between signal scores and 5-day, 10-day, and 20-day forward log returns with t-statistics and hit rates.
-- **Dollar-Neutral Long-Short Backtest**: Rebalances periodically into equal-weighted long (top-N) and short (bottom-N) legs to isolate cross-sectional predictive power from market beta.
+- **Customizable Universe & Health Reporting**: Select from the 20 pre-configured NSE stocks, add custom NSE tickers, and view warnings for any skipped symbols.
+- **Cross-Sectional Standardization**: Combines rule scores with continuous cross-sectional percentile ranks to prevent zero-score ties.
+- **Portfolio Optimization & Sector Caps**: Supports `inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, and `risk_parity` (using shrunk covariance) with `apply_sector_cap` and sector exposure breakdowns.
+- **Historical Weighted & Long-Short Backtests**: Simulates historical rebalanced portfolios for all weighting methods plus dollar-neutral top-N vs. bottom-N long-short portfolios with turnover costs, short-borrow drag, and rank hysteresis buffers.
+- **Newey-West HAC Information Coefficient**: Evaluates rolling Spearman rank correlation at 5d, 10d, and 20d forward horizons with autocorrelation-adjusted t-statistics.
 
 ## Quick Start
 
 ### Prerequisites
-- Python 3.9 or higher
+- Python 3.9 or higher (tested on Python 3.11)
 - Internet access for retrieving historical OHLCV data via `yfinance`
 
 ### Installation
@@ -71,9 +73,10 @@ On macOS / Linux:
 source .venv/bin/activate
 ```
 
-Install dependencies:
+Install runtime dependencies (and optional dev tools for testing):
 ```bash
 pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ### Running the Application
@@ -87,79 +90,49 @@ The interactive dashboard will open in your browser at `http://localhost:8501`.
 ### Running Tests
 
 ```bash
+python -m py_compile quant_engine.py app.py
 python -m pytest -v
 ```
 
 ## Quantitative Methodology
 
 ### 1. Feature Engineering (`compute_features`)
-Daily OHLCV series are fetched via `yfinance` (cached for 15 minutes) and transformed into:
-- **Log Returns**: Daily log price changes.
-- **Dual Moving Averages**: Configurable fast MA (default 20d), slow MA (default 50d), and percentage MA spread.
-- **RSI**: 14-period Relative Strength Index.
-- **Realized Volatility**: Annualized 20-day and 60-day return volatility, plus the `vol_regime_ratio` (20d / 60d).
-- **Volume Metrics**: 20-day volume Z-score (`vol_z`) and 20-day average daily volume (`adv_20d`).
-- **MACD**: 12/26/9 EMA MACD line, signal line, and histogram.
-- **Bollinger Bands**: 20-day +/- 2 standard deviation bands, band width percentage, and `%B`.
-- **ATR**: 14-period Average True Range and `ATR_pct` (ATR as a percentage of close price).
-- **Quality & Tail Risk**: 60-day annualized rolling Sharpe ratio and 60-day return skewness.
+Daily corporate-action-adjusted (`auto_adjust=True`) OHLCV series are fetched via `yfinance` and transformed into log returns, dual moving averages (`ma_fast`, `ma_slow`, `ma_spread`), 14-period RSI, 20d/60d annualized volatility and `vol_regime_ratio`, 20-day volume Z-score and `adv_20d`, 12/26/9 MACD, 20-day Bollinger Bands (`BB_width`, `BB_pctB`), 14-period ATR (`ATR`, `ATR_pct`), 60-day rolling Sharpe, and 60-day return skewness.
 
 ### 2. Regime Detection (`detect_regime`)
-- **Trend Regime**:
-  - `bull`: `Close > ma_slow` and 60-day return `> 0`
-  - `bear`: `Close < ma_slow` and 60-day return `< 0`
-  - `neutral`: all other conditions
-- **Volatility Regime** (rolling 252-day percentile rank of 20-day realized volatility):
-  - `low_vol`: below the 25th percentile
-  - `normal`: 25th to 75th percentile
-  - `high_vol`: above the 75th percentile
+- **Trend Regime**: `bull` (`Close > ma_slow` and 60d return `> 0`), `bear` (`Close < ma_slow` and 60d return `< 0`), or `neutral`.
+- **Volatility Regime**: Rolling 252-day percentile rank of 20d realized volatility (`low_vol` < 25th, `normal` 25th-75th, `high_vol` > 75th).
 
 ### 3. Multi-Factor Signal Generation (`generate_signals`)
-Each bar receives a composite score from three weighted factors:
+Each bar receives a graded score across Momentum, Mean Reversion, and Volume Breakout, modulated by the 60-day rolling Sharpe quality gate and trend/volatility regime scaling. In Cross-Sectional mode, `rank_universe_cross_sectional` blends discrete signal strength with cross-sectional percentile ranks across `ma_spread`, `-RSI`, and `vol_z`.
 
-| Factor | Condition | Graded Scoring |
-|--------|-----------|----------------|
-| Momentum | `Close > ma_fast` and `ma_fast > ma_slow` | `1.0 * weight` if `MACD_hist > 0`, `0.5 * weight` otherwise |
-| Mean Reversion | `RSI < 35` | `1.0` if `RSI < 25` else `0.6`, multiplied by `1.0` if `BB_pctB < 0.2` else `0.5`, times weight |
-| Volume Breakout | `vol_z > 1.5` | `1.0 * weight` if `vol_z > 2.5`, `0.6 * weight` if `vol_z > 1.5` |
-
-When enabled, the raw sum is multiplied by:
-- **Quality Gate**: `1.0` if 60-day `rolling_sharpe > 0`, else `0.5`
-- **Trend Regime Scale**: `1.0` (bull), `0.7` (neutral), `0.3` (bear)
-- **Volatility Regime Scale**: `1.2` (low_vol), `1.0` (normal), `0.6` (high_vol)
-
-A buy signal (`signal = 1`) is triggered when `composite_score >= max(momentum_wt, mean_rev_wt, volume_wt)`.
-
-### 4. Position Sizing & Execution Costs
-- **Position Sizing (`compute_position_size`)**: When vol-targeted sizing is enabled, allocation is `(target_vol / realized_vol) * min(signal_strength / 2.0, 1.0)`, capped at `max_position_pct`.
-- **Execution Costs (`estimate_execution_cost`)**: Combines brokerage commission (bps), base slippage (bps), and a square-root market impact term proportional to `ATR_pct` and `sqrt(participation_rate)`.
-
-### 5. Exit Logic (`run_backtest`)
-Open positions exit when either condition is met:
-- **Monte Carlo Exit**: The 80th percentile of 500 bootstrapped 5-day terminal wealth paths falls below the regime-adjusted threshold (`1.005` base, `1.005 * 1.01` in bear, `1.005 * 0.99` in bull).
-- **RSI Overbought Exit**: `RSI` exceeds the regime-adjusted threshold (`70` base, `65` in bear, `75` in bull).
+### 4. Execution, Sizing & Exits (`run_backtest`)
+- Orders default to `next_open` (`t+1`) execution to prevent same-bar look-ahead bias.
+- Position size scales with `target_vol / current_vol` and signal strength, capped at `max_position_pct` and cash-bounded.
+- Exits trigger on ATR stop-loss (`ATR_STOP`), trailing stop (`TRAILING_STOP`), max holding bars (`MAX_HOLD`), or - once `min_hold_days` is satisfied - regime-adjusted Monte Carlo terminal wealth percentile (`MONTE_CARLO`) or overbought RSI (`RSI`).
 
 ## Dashboard Reference
 
 In **Single Stock** mode, results are organized across 11 tabs:
 1. **Price & Signals**: Candlestick chart with MAs, Bollinger Bands, and buy/sell markers.
-2. **Equity & Drawdown**: Strategy vs. buy-and-hold equity curve, underwater drawdown chart, and monthly return heatmap.
+2. **Equity & Drawdown**: Strategy vs. Stock Buy & Hold or Nifty 50 (`^NSEI`) benchmark, optional pinned Baseline overlay, drawdown curve, and monthly returns.
 3. **Regime Analysis**: Trend and volatility regime timeline with current regime confidence and day counts.
 4. **Monte Carlo**: Configurable 10-90 day bootstrapped forward price projection cone.
 5. **Factor Analysis**: Factor score heatmap and active-day counts per factor.
-6. **Factor Correlations**: Pairwise static correlation matrix and 60-day rolling factor correlations.
-7. **Cost Sensitivity**: Sharpe ratio and return sweep across 11 transaction cost levels (0 to 100 bps) with breakeven cost calculation.
-8. **Walk-Forward**: Rolling fold out-of-sample equity curves, Sharpe stability, and fold-by-fold summary table.
-9. **Significance Tests**: Bootstrap Sharpe ratio distribution (95% CI, p-value) and alpha permutation test results.
-10. **Trade Log**: Round-trip trade metrics, regime-level average P&L breakdown, and full execution table.
-11. **How It Works**: Built-in reference explaining the v2 signal, sizing, validation, and metric definitions.
+6. **Factor Correlations**: Pairwise Spearman correlation matrix and 60-day rolling factor correlations.
+7. **Cost Sensitivity**: Sharpe and return sweep across 11 cost levels (0-100 bps), breakeven cost, and CSV export.
+8. **Walk-Forward**: Rolling fold out-of-sample equity, selected parameters per fold, Sharpe stability, and summary table.
+9. **Significance Tests**: Block-bootstrap Sharpe CI, Deflated Sharpe p-value, and alpha permutation test.
+10. **Trade Log**: Round-trip summary, exit reasons, regime-level P&L breakdown, and CSV/JSON export.
+11. **How It Works**: Built-in strategy and metric documentation.
 
 In **Cross-Sectional** mode, the dashboard provides:
-- Ranked universe table across all 20 stocks
-- Top-N portfolio allocation table and weight breakdown chart
-- Universe regime summary
-- Rolling Information Coefficient (5d, 10d, 20d) charts and significance verdict
-- Dollar-neutral Long-Short backtest equity curve, monthly returns, and rebalance log
+- Ranked universe table with sector labels and CSV export
+- Portfolio allocation weights (`inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity`), sector exposure table, and CSV export
+- Historical weighted portfolio backtest equity and summary metrics
+- Universe regime summary and skipped-ticker warnings
+- Rolling Information Coefficient (5d, 10d, 20d) with Newey-West HAC t-statistics
+- Dollar-neutral Long-Short backtest with turnover costs, short-borrow drag, rank hysteresis buffer, and rebalance log CSV export
 
 ## Configuration Parameters
 
@@ -167,24 +140,18 @@ In **Cross-Sectional** mode, the dashboard provides:
 |-----------|---------|-----------------|-------------|
 | Mode | `Single Stock` | `Single Stock`, `Cross-Sectional` | Analysis workflow |
 | Data Period | `5y` | `1y`, `2y`, `5y` | Historical lookback window |
-| Fast MA | `20` | `5` - `50` | Fast simple moving average window |
-| Slow MA | `50` | `20` - `200` | Slow simple moving average window |
-| Momentum Weight | `1.0` | `0.0` - `2.0` | Weight for trend/MACD factor |
-| Mean Reversion Weight | `1.0` | `0.0` - `2.0` | Weight for RSI/Bollinger factor |
-| Volume Breakout Weight | `1.0` | `0.0` - `2.0` | Weight for volume Z-score factor |
+| Fast / Slow MA | `20` / `50` | `5`-`50` / `20`-`200` | Simple moving average windows |
+| Factor Weights | `1.0` each | `0.0` - `2.0` | Momentum, Mean Reversion, Volume Breakout |
 | Vol-Targeted Sizing | `True` | `True` / `False` | Scale position size by realized volatility |
-| Target Volatility | `15%` | `5%` - `30%` | Annualized volatility target |
-| Max Position | `100%` | `20%` - `100%` | Maximum capital allocation cap |
-| Regime-Aware Signals | `True` | `True` / `False` | Apply trend and vol regime scaling |
-| Quality Gate | `True` | `True` / `False` | Penalize scores when 60d rolling Sharpe <= 0 |
-| Starting Capital | `100000` | Numeric (INR) | Initial backtest capital |
-| Base Slippage | `5` | Numeric (bps) | One-way slippage assumption |
-| Commission | `10` | Numeric (bps) | One-way brokerage commission |
-| Walk-Forward Validation | `False` | `True` / `False` | Enable rolling OOS validation (3-8 folds) |
-| Statistical Significance Tests | `True` | `True` / `False` | Enable bootstrap Sharpe CI and alpha permutation tests |
-| Top N / Bottom N (Cross-Sectional) | `5` / `5` | `3` - `10` | Number of long / short positions |
-| Weighting Method (Cross-Sectional) | `inverse_vol` | `inverse_vol`, `equal_weight`, `signal_weighted` | Portfolio construction scheme |
-| Rebalance Frequency | `20` | `5` - `60` days | Long-short portfolio rebalancing interval |
+| Target Volatility / Max Pos | `15%` / `100%` | `5%-30%` / `20%-100%` | Annualized risk target and capital cap |
+| Execution Timing | `next_open` | `next_open`, `next_close`, `same_close` | Signal-to-fill execution timing |
+| NSE Statutory Charges | `False` | `True` / `False` | Include STT, exchange/SEBI, stamp duty, GST |
+| Risk-Free Rate | `6.5%` | `0.0%` - `10.0%` | Annualized rate for Sharpe, Sortino, and Alpha |
+| ATR Stop / Trailing Stop | `2.5` / `0%` | `0-6` / `0%-25%` | Stop-loss controls (`0` disables) |
+| Min / Max Holding Bars | `0` / `0` | `0-60` / `0-252` | Holding duration bounds (`0` disables) |
+| Weighting Method (CS) | `inverse_vol` | `inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity` | Portfolio construction scheme |
+| Max Sector Weight (CS) | `50%` | `25%` - `100%` | Maximum aggregate weight per sector |
+| Rank Hysteresis Buffer (CS) | `2` | `0` - `5` | Rank buffer to reduce L/S rebalance turnover |
 
 ## Performance Metrics
 
@@ -196,34 +163,45 @@ In **Cross-Sectional** mode, the dashboard provides:
 
 ## Stock Universe
 
-Pre-configured NSE large-cap universe (`STOCK_UNIVERSE` in `quant_engine.py`), plus optional custom NSE ticker input in Single Stock mode:
+Pre-configured 20-stock NSE large-cap universe (`STOCK_UNIVERSE` and `STOCK_SECTORS` in `quant_engine.py`), plus custom NSE symbol support in both Single-Stock and Cross-Sectional modes:
 
-| Ticker | Company | Ticker | Company |
-|--------|---------|--------|---------|
-| `RELIANCE.NS` | Reliance Industries | `HINDUNILVR.NS` | Hindustan Unilever |
-| `TCS.NS` | Tata Consultancy Services | `KOTAKBANK.NS` | Kotak Mahindra Bank |
-| `INFY.NS` | Infosys | `MARUTI.NS` | Maruti Suzuki |
-| `HDFCBANK.NS` | HDFC Bank | `TATAMOTORS.NS` | Tata Motors |
-| `ICICIBANK.NS` | ICICI Bank | `TATASTEEL.NS` | Tata Steel |
-| `BHARTIARTL.NS` | Bharti Airtel | `AXISBANK.NS` | Axis Bank |
-| `SBIN.NS` | State Bank of India | `BAJFINANCE.NS` | Bajaj Finance |
-| `ITC.NS` | ITC Limited | `SUNPHARMA.NS` | Sun Pharma |
-| `LT.NS` | Larsen & Toubro | `TITAN.NS` | Titan Company |
-| `WIPRO.NS` | Wipro | `ADANIENT.NS` | Adani Enterprises |
+| Ticker | Company | Sector | Ticker | Company | Sector |
+|--------|---------|--------|--------|---------|--------|
+| `RELIANCE.NS` | Reliance Industries | Energy | `HINDUNILVR.NS` | Hindustan Unilever | FMCG |
+| `TCS.NS` | Tata Consultancy Services | IT | `KOTAKBANK.NS` | Kotak Mahindra Bank | Financials |
+| `INFY.NS` | Infosys | IT | `MARUTI.NS` | Maruti Suzuki | Autos |
+| `HDFCBANK.NS` | HDFC Bank | Financials | `TATAMOTORS.NS` | Tata Motors | Autos |
+| `ICICIBANK.NS` | ICICI Bank | Financials | `TATASTEEL.NS` | Tata Steel | Metals |
+| `BHARTIARTL.NS` | Bharti Airtel | Telecom | `AXISBANK.NS` | Axis Bank | Financials |
+| `SBIN.NS` | State Bank of India | Financials | `BAJFINANCE.NS` | Bajaj Finance | Financials |
+| `ITC.NS` | ITC Limited | FMCG | `SUNPHARMA.NS` | Sun Pharma | Pharma |
+| `LT.NS` | Larsen & Toubro | Industrials | `TITAN.NS` | Titan Company | Consumer |
+| `WIPRO.NS` | Wipro | IT | `ADANIENT.NS` | Adani Enterprises | Industrials |
 
 ## Project Structure
 
 ```text
 QuantV2/
-├── app.py                     # Streamlit UI, data caching, and Plotly visualizations
-├── quant_engine.py            # Core quantitative signal, sizing, backtest, and stats engine
+├── .github/
+│   ├── dependabot.yml         # Weekly pip and GitHub Actions dependency updates
+│   └── workflows/
+│       ├── ci.yml             # Syntax check and pytest CI workflow
+│       └── codeql.yml         # CodeQL Python security analysis
 ├── tests/
-│   └── test_quant_engine.py   # Unit tests for quant_engine
-├── requirements.txt           # Python package dependencies
-├── README.md                  # Project documentation
+│   └── test_quant_engine.py   # Offline unit tests for quant_engine
+├── app.py                     # Streamlit UI, batch data caching, and Plotly charts
+├── quant_engine.py            # Core quantitative signal, risk, backtest, and stats engine
+├── requirements.txt           # Runtime Python dependencies
+├── requirements-dev.txt       # Development and testing dependencies
+├── SECURITY.md                # Vulnerability reporting policy
 ├── LICENSE                    # MIT License
-└── .gitignore                 # Git ignore rules for Python, caches, virtualenvs, and Streamlit
+├── README.md                  # Project documentation
+└── .gitignore                 # Git ignore rules
 ```
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for supported branches and private vulnerability reporting instructions.
 
 ## Disclaimer
 

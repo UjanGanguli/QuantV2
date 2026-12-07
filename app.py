@@ -8,6 +8,7 @@
 ╚══════════════════════════════════════════════════════════════════╝
 """
 
+import logging
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -15,7 +16,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import yfinance as yf
 from typing import Dict
-import warnings
+
+logger = logging.getLogger(__name__)
 
 from quant_engine import (
     BENCHMARK_TICKER,
@@ -47,8 +49,6 @@ from quant_engine import (
     run_portfolio_backtest,
     run_walk_forward,
 )
-
-warnings.filterwarnings("ignore")
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -295,7 +295,8 @@ def fetch_multi(tickers: list, period: str = "5y") -> Dict[str, pd.DataFrame]:
             threads=True,
             progress=False,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning("Batch yfinance download failed; falling back to per-ticker fetch: %s", exc)
         batch = pd.DataFrame()
 
     if not batch.empty and isinstance(batch.columns, pd.MultiIndex):

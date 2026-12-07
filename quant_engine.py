@@ -8,11 +8,14 @@ walk-forward validation, and statistical significance testing.
 """
 
 from dataclasses import dataclass
+import logging
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
+
+logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------
@@ -998,7 +1001,8 @@ def preprocess_universe(
                 regime_aware=regime_aware,
             )
             processed[ticker] = sig_df
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping %s during universe preprocessing: %s", ticker, exc)
             continue
     return processed
 
@@ -1051,7 +1055,8 @@ def rank_universe_cross_sectional(
                 "5d_avg_signal": round(float(recent_5d["signal_strength"].mean()), 3),
                 "return_20d": round(float(raw_df["Close"].pct_change(20).iloc[-1]) * 100, 2),
             })
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping %s during cross-sectional ranking: %s", ticker, exc)
             continue
 
     if not rankings:
