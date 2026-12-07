@@ -483,7 +483,10 @@ def main():
 
         mode = st.radio("Mode", ["Single Stock", "Cross-Sectional", "Market News"], horizontal=True, key="w_mode")
 
-        news_category = "All Categories"
+        news_cat_options = ["India Equities & Indices", "All Categories"] + [
+            k for k in NEWS_CATEGORIES.keys() if k != "India Equities & Indices"
+        ]
+        news_category = st.session_state.get("w_news_category", "India Equities & Indices")
         news_tickers_raw = ""
         news_keyword = ""
         news_limit = 20
@@ -493,8 +496,11 @@ def main():
             st.markdown("##### News Feed Settings")
             news_category = st.selectbox(
                 "Category",
-                options=["All Categories"] + list(NEWS_CATEGORIES.keys()),
+                options=news_cat_options,
                 key="w_news_category",
+                on_change=lambda: st.session_state.update(
+                    {"w_news_category_pills": st.session_state.get("w_news_category")}
+                ),
             )
             news_tickers_raw = st.text_input(
                 "Filter by Tickers (optional)",
@@ -775,7 +781,17 @@ def main():
         _render_disclaimer()
         return
 
-    if not run_btn and "results_v2" not in st.session_state:
+    has_single_res = (
+        "results_single_v2" in st.session_state
+        or st.session_state.get("results_v2", {}).get("mode") == "single"
+    )
+    has_cs_res = (
+        "results_cs_v2" in st.session_state
+        or st.session_state.get("results_v2", {}).get("mode") == "cross_sectional"
+    )
+    mode_has_results = has_single_res if mode == "Single Stock" else has_cs_res
+
+    if not run_btn and not mode_has_results:
         st.markdown("###")
         st.markdown("""<div class="explain-box-purple">
             <strong>What's New in v2:</strong><br>
