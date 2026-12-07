@@ -414,5 +414,25 @@ def test_var_cvar_metrics_and_portfolio_vol_targeting_and_wilder_universe():
     assert all("exposure_pct" in row for row in bt_targeted["rebalance_log"])
 
 
+def test_portfolio_rank_hysteresis_and_walk_forward_min_trades():
+    tickers = list(STOCK_UNIVERSE.keys())[:8]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 3), seed=500 + idx)
+        for idx, t in enumerate(tickers)
+    }
+    bt_no_buf = run_portfolio_backtest(universe, top_n=3, method="equal_weight", rebalance_freq=15, rank_buffer=0)
+    bt_buf = run_portfolio_backtest(universe, top_n=3, method="equal_weight", rebalance_freq=15, rank_buffer=3)
+    assert "avg_turnover_pct" in bt_no_buf and "avg_turnover_pct" in bt_buf
+    assert bt_buf["avg_turnover_pct"] <= bt_no_buf["avg_turnover_pct"] + 0.1
+
+    raw = make_synthetic_ohlcv(n_days=420, drift=0.0008, seed=91)
+    sig_df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, mc_exit_sims=50, random_seed=42)
+    wf_guarded = run_walk_forward(sig_df, cfg, n_folds=3, min_trades=2)
+    wf_fallback = run_walk_forward(sig_df, cfg, n_folds=3, min_trades=999)
+    assert len(wf_guarded["folds"]) >= 1
+    assert len(wf_fallback["folds"]) == len(wf_guarded["folds"])
+
+
 
 

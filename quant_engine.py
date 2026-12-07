@@ -741,6 +741,7 @@ def run_walk_forward(
     n_folds: int = 5,
     train_pct: float = 0.7,
     params_to_test: Optional[dict] = None,
+    min_trades: int = 2,
 ) -> dict:
     """
     Split data into rolling folds, optimize strategy exit/risk parameters on
@@ -788,6 +789,10 @@ def run_walk_forward(
         best_train_score = -1e9
         best_mc = config.exit_mc_threshold
         best_rsi = config.rsi_exit
+        fallback_score = -1e9
+        fallback_mc = config.exit_mc_threshold
+        fallback_rsi = config.rsi_exit
+        found_qualified = False
 
         if len(train_data) >= train_lookback + 15:
             for mc_th in mc_candidates:
@@ -795,10 +800,20 @@ def run_walk_forward(
                     cand_cfg = replace(best_cfg, exit_mc_threshold=mc_th, rsi_exit=rsi_th)
                     train_bt = run_backtest(train_data, cand_cfg)
                     score = _score_sharpe(train_bt["equity"])
-                    if score > best_train_score:
+                    n_entries = sum(1 for t in train_bt["trades"] if t["type"] == "BUY")
+                    if score > fallback_score:
+                        fallback_score = score
+                        fallback_mc = mc_th
+                        fallback_rsi = rsi_th
+                    if n_entries >= min_trades and score > best_train_score:
                         best_train_score = score
                         best_mc = mc_th
                         best_rsi = rsi_th
+                        found_qualified = True
+
+        if not found_qualified:
+            best_mc = fallback_mc
+            best_rsi = fallback_rsi
 
         oos_cfg = replace(
             config,
@@ -1711,6 +1726,7 @@ def run_portfolio_backtest(
     target_vol: Optional[float] = None,
     max_leverage: float = 1.0,
     regime_scale: bool = False,
+    rank_buffer: int = 0,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1762,6 +1778,23 @@ def run_portfolio_backtest(
             continue
 
         snap_df = pd.DataFrame(rows).sort_values("signal_strength", ascending=False).reset_index(drop=True)
+        if rank_buffer > 0 and prev_weights:
+            sorted_tickers = snap_df["ticker"].tolist()
+            keep_cutoff = min(len(sorted_tickers), top_n + rank_buffer)
+            eligible = set(sorted_tickers[:keep_cutoff])
+            prev_set = set(prev_weights)
+            selected = [t for t in sorted_tickers if t in prev_set and t in eligible][:top_n]
+            for t in sorted_tickers:
+                if len(selected) >= top_n:
+                    break
+                if t not in selected:
+                    selected.append(t)
+            selected_set = set(selected)
+            snap_df = pd.concat([
+                snap_df[snap_df["ticker"].isin(selected_set)],
+                snap_df[~snap_df["ticker"].isin(selected_set)],
+            ], ignore_index=True)
+
         w_map = construct_portfolio_weights(
             snap_df, sub_universe, method=method, top_n=top_n, max_sector_weight=max_sector_weight,
         )
@@ -1841,6 +1874,7 @@ def run_portfolio_backtest(
         "rebalance_log": rebalance_log,
         "method": method,
         "n_rebalances": len(rebalance_log),
+        "avg_turnover_pct": round(float(np.mean([r["turnover_pct"] for r in rebalance_log])), 1),
         "avg_exposure_pct": round(float(np.mean(exposures) * 100.0), 1) if exposures else 100.0,
     }
 
