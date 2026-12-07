@@ -109,3 +109,22 @@ def test_streamlit_app_smoke_renders_without_exception():
     at.run(timeout=15)
     assert not at.exception
     assert len(at.sidebar) > 0
+
+
+def test_no_emojis_or_pictographs_in_repo_files():
+    repo_root = Path(__file__).resolve().parent.parent
+    for fname in ("app.py", "quant_engine.py", "README.md", "SECURITY.md"):
+        text = (repo_root / fname).read_text(encoding="utf-8")
+        bad = [
+            (ch, hex(ord(ch)))
+            for ch in text
+            if (
+                ord(ch) >= 0x1F000
+                or 0x2600 <= ord(ch) <= 0x27BF
+                or ord(ch) == 0xFE0F
+                or ord(ch) == 0x25C8
+                or 0x2460 <= ord(ch) <= 0x2470
+            )
+        ]
+        assert not bad, f"Unexpected emoji/pictograph characters in {fname}: {bad}"
+

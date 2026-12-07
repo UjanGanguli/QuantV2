@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="QuantEngine v2",
-    page_icon="◈",
+    page_icon="Q",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -796,14 +796,14 @@ def render_metric_card(label, value, css_class=""):
 def main():
     # ── SIDEBAR ──
     with st.sidebar:
-        st.markdown('<div class="main-header">◈ QuantEngine v2</div>', unsafe_allow_html=True)
+        st.markdown('<div class="main-header">QuantEngine v2</div>', unsafe_allow_html=True)
         st.markdown('<div class="sub-header">production-grade strategy lab</div>', unsafe_allow_html=True)
         st.markdown("---")
 
         mode = st.radio("Mode", ["Single Stock", "Cross-Sectional"], horizontal=True)
 
         if mode == "Single Stock":
-            st.markdown("##### 📌 Select Stock")
+            st.markdown("##### Select Stock")
             selected_ticker = st.selectbox(
                 "Ticker", options=list(STOCK_UNIVERSE.keys()),
                 format_func=lambda x: f"{STOCK_UNIVERSE[x]}  ({x.replace('.NS','')})",
@@ -821,7 +821,7 @@ def main():
                 options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
             )
         else:
-            st.markdown("##### 📌 Portfolio Settings")
+            st.markdown("##### Portfolio Settings")
             universe_preset = st.selectbox("Universe Preset", options=list(UNIVERSE_PRESETS.keys()))
             selected_universe = st.multiselect(
                 "Universe Tickers",
@@ -853,11 +853,11 @@ def main():
                 rebal_freq = 20
             run_ic = st.toggle("Information Coefficient Analysis", value=True)
 
-        st.markdown("##### 📅 Data Period")
+        st.markdown("##### Data Period")
         period = st.select_slider("Period", options=["1y", "2y", "5y"], value="5y", label_visibility="collapsed")
 
         st.markdown("---")
-        st.markdown("##### ⚙️ Strategy Parameters")
+        st.markdown("##### Strategy Parameters")
 
         col_a, col_b = st.columns(2)
         with col_a:
@@ -871,7 +871,7 @@ def main():
         wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1)
 
         st.markdown("---")
-        st.markdown("##### 🎛️ Risk Management")
+        st.markdown("##### Risk Management")
         use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True)
         if use_vol_sizing:
             target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1) / 100
@@ -884,7 +884,7 @@ def main():
         quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True)
 
         st.markdown("---")
-        st.markdown("##### 💰 Execution & Costs")
+        st.markdown("##### Execution & Costs")
         initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000)
         slippage = st.number_input("Base Slippage (bps)", value=5, step=1)
         commission = st.number_input("Commission (bps)", value=10, step=1)
@@ -908,7 +908,7 @@ def main():
             random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1)
 
         st.markdown("---")
-        st.markdown("##### 🔬 Validation")
+        st.markdown("##### Validation")
         run_wf = st.toggle("Walk-Forward Validation", value=False)
         if run_wf:
             wf_folds = st.slider("Number of Folds", 3, 8, 5)
@@ -963,7 +963,7 @@ def main():
             )
 
         st.markdown("---")
-        run_btn = st.button("🚀  Run Strategy", use_container_width=True, type="primary")
+        run_btn = st.button("Run Strategy", use_container_width=True, type="primary")
 
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
@@ -973,16 +973,16 @@ def main():
         st.markdown("###")
         st.markdown("""<div class="explain-box-purple">
             <strong>What's New in v2:</strong><br>
-            ① <strong>Walk-Forward Validation</strong> — No more overfitting. Rolling OOS testing across multiple folds.<br>
-            ② <strong>Vol-Targeted Sizing</strong> — Position size scales with realized volatility to maintain consistent risk.<br>
-            ③ <strong>Regime Detection</strong> — Bull/bear/neutral trend classification + volatility regime.<br>
-            ④ <strong>Cross-Sectional Mode</strong> — Rank the entire universe, construct weighted portfolios.<br>
-            ⑤ <strong>Statistical Significance</strong> — Bootstrap Sharpe CI + permutation test for alpha.<br>
-            ⑥ <strong>Execution Cost Model</strong> — Market impact scales with ADV (Almgren-Chriss square-root).<br>
-            ⑦ <strong>Enhanced Signals</strong> — Graded factor scores, quality gate, regime scaling.
+            1. <strong>Walk-Forward Validation</strong> — No more overfitting. Rolling OOS testing across multiple folds.<br>
+            2. <strong>Vol-Targeted Sizing</strong> — Position size scales with realized volatility to maintain consistent risk.<br>
+            3. <strong>Regime Detection</strong> — Bull/bear/neutral trend classification + volatility regime.<br>
+            4. <strong>Cross-Sectional Mode</strong> — Rank the entire universe, construct weighted portfolios.<br>
+            5. <strong>Statistical Significance</strong> — Bootstrap Sharpe CI + permutation test for alpha.<br>
+            6. <strong>Execution Cost Model</strong> — Market impact scales with ADV (Almgren-Chriss square-root).<br>
+            7. <strong>Enhanced Signals</strong> — Graded factor scores, quality gate, regime scaling.
         </div>""", unsafe_allow_html=True)
         st.markdown("###")
-        st.markdown('<div class="section-title">📊 Available Universe</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">Available Universe</div>', unsafe_allow_html=True)
         cols = st.columns(4)
         for i, (tick, name) in enumerate(STOCK_UNIVERSE.items()):
             with cols[i % 4]:
@@ -1139,7 +1139,7 @@ def main():
             config = res["config"]
 
             # ── TOP METRICS ──
-            st.markdown('<div class="section-title">📈 Performance Summary</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-title">Performance Summary</div>', unsafe_allow_html=True)
             m1, m2, m3, m4 = st.columns(4)
 
             total_ret = metrics.get("Total Return (%)", 0)
@@ -1240,17 +1240,17 @@ def main():
 
             # ── TABS ──
             tabs = st.tabs([
-                "📊 Price & Signals",
-                "💰 Equity & Drawdown",
-                "🌡️ Regime Analysis",
-                "🎲 Monte Carlo",
-                "🧩 Factor Analysis",
-                "🔗 Factor Correlations",
-                "💸 Cost Sensitivity",
-                "🔬 Walk-Forward",
-                "📐 Significance Tests",
-                "📋 Trade Log",
-                "📖 How It Works",
+                "Price & Signals",
+                "Equity & Drawdown",
+                "Regime Analysis",
+                "Monte Carlo",
+                "Factor Analysis",
+                "Factor Correlations",
+                "Cost Sensitivity",
+                "Walk-Forward",
+                "Significance Tests",
+                "Trade Log",
+                "How It Works",
             ])
 
             with tabs[0]:
@@ -1362,7 +1362,7 @@ def main():
 
                     if abs(worst_val) > 0.7:
                         st.markdown(f"""<div class="explain-box-warn">
-                            <strong>⚠️ High correlation detected:</strong> {worst_pair[0]} × {worst_pair[1]}
+                            <strong>Warning — High correlation detected:</strong> {worst_pair[0]} × {worst_pair[1]}
                             has ρ = {worst_val:.3f}. These factors are providing overlapping information.
                             Consider removing one or orthogonalizing them.
                         </div>""", unsafe_allow_html=True)
@@ -1373,7 +1373,7 @@ def main():
                         </div>""", unsafe_allow_html=True)
                     else:
                         st.markdown(f"""<div class="explain-box-purple">
-                            <strong>✓ Good factor independence:</strong> Maximum pairwise correlation is
+                            <strong>PASS — Good factor independence:</strong> Maximum pairwise correlation is
                             ρ = {worst_val:.3f} ({worst_pair[0]} × {worst_pair[1]}).
                             Your factors are providing substantially independent signals.
                         </div>""", unsafe_allow_html=True)
@@ -1561,7 +1561,7 @@ def main():
             with tabs[10]:
                 st.markdown("""
                 <div class="explain-box">
-                <strong>🧠 Strategy Logic v2 — What Changed</strong><br><br>
+                <strong>Strategy Logic v2 — What Changed</strong><br><br>
 
                 <strong>1. Graded Factor Scores</strong><br>
                 v1 used binary on/off signals. v2 uses continuous scores — momentum gives partial credit,
@@ -1592,7 +1592,7 @@ def main():
 
                 st.markdown("""
                 <div class="explain-box">
-                <strong>📊 New Metrics Explained</strong><br><br>
+                <strong>New Metrics Explained</strong><br><br>
 
                 <strong>Information Ratio:</strong> Active return ÷ tracking error. Measures skill per unit of
                 active risk taken. Above 0.5 is good, above 1.0 is exceptional.<br>
@@ -1713,7 +1713,7 @@ def main():
             if skipped:
                 st.warning(f"Skipped tickers (insufficient data or fetch failed): {', '.join(skipped)}")
 
-            st.markdown('<div class="section-title">📊 Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-title">Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
 
             st.markdown("""<div class="explain-box">
                 <strong>How it works:</strong> Every stock in the universe is scored using the same multi-factor
@@ -1740,7 +1740,7 @@ def main():
             )
 
             # Portfolio allocation
-            st.markdown('<div class="section-title">💼 Portfolio Allocation</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-title">Portfolio Allocation</div>', unsafe_allow_html=True)
 
             if weights:
                 weight_df = pd.DataFrame([
@@ -1816,7 +1816,7 @@ def main():
                 st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
 
             # Regime summary across universe
-            st.markdown('<div class="section-title">🌡️ Universe Regime Summary</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-title">Universe Regime Summary</div>', unsafe_allow_html=True)
             regime_summary = rank_df["regime"].value_counts()
             rc1, rc2, rc3, rc4 = st.columns(4)
             rc1.metric("Bull Stocks", int(regime_summary.get("bull", 0)))
@@ -1827,7 +1827,7 @@ def main():
             # ── INFORMATION COEFFICIENT ──
             ic_results = res.get("ic_results")
             if ic_results and "error" not in ic_results:
-                st.markdown('<div class="section-title">📐 Information Coefficient Analysis</div>', unsafe_allow_html=True)
+                st.markdown('<div class="section-title">Information Coefficient Analysis</div>', unsafe_allow_html=True)
 
                 st.markdown("""<div class="explain-box-purple">
                     <strong>What IC Tells You:</strong> The Information Coefficient is the rank correlation between
@@ -1840,7 +1840,7 @@ def main():
                 ic_cols = st.columns(len(ic_results))
                 for idx, (horizon, data) in enumerate(ic_results.items()):
                     with ic_cols[idx]:
-                        sig_icon = "✓" if data["is_significant"] else "✗"
+                        sig_icon = "PASS" if data["is_significant"] else "FAIL"
                         cls = "metric-positive" if data["is_significant"] else "metric-negative"
                         st.markdown(render_metric_card(
                             f"{horizon} IC",
@@ -1866,13 +1866,13 @@ def main():
                     </div>""", unsafe_allow_html=True)
 
             elif ic_results and "error" in ic_results:
-                st.markdown('<div class="section-title">📐 Information Coefficient</div>', unsafe_allow_html=True)
+                st.markdown('<div class="section-title">Information Coefficient</div>', unsafe_allow_html=True)
                 st.warning(f"IC Analysis: {ic_results['error']}")
 
             # ── LONG-SHORT BACKTEST ──
             ls_result = res.get("ls_result")
             if ls_result and "error" not in ls_result:
-                st.markdown('<div class="section-title">⚖️ Long-Short Backtest</div>', unsafe_allow_html=True)
+                st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
 
                 st.markdown("""<div class="explain-box">
                     <strong>Why Long-Short Matters:</strong> A long-only backtest conflates signal quality with
@@ -1922,7 +1922,7 @@ def main():
                     </div>""", unsafe_allow_html=True)
 
                 # Rebalance log
-                with st.expander("📋 Rebalance Log (click to expand)"):
+                with st.expander("Rebalance Log (click to expand)"):
                     rebal_df = pd.DataFrame(ls_result["rebalance_log"])
                     rebal_df["longs"] = rebal_df["longs"].apply(lambda x: ", ".join(x))
                     rebal_df["shorts"] = rebal_df["shorts"].apply(lambda x: ", ".join(x))
@@ -1935,13 +1935,13 @@ def main():
                     )
 
             elif ls_result and "error" in ls_result:
-                st.markdown('<div class="section-title">⚖️ Long-Short Backtest</div>', unsafe_allow_html=True)
+                st.markdown('<div class="section-title">Long-Short Backtest</div>', unsafe_allow_html=True)
                 st.warning(f"Long-Short: {ls_result['error']}")
 
     # ── DISCLAIMER ──
     st.markdown("---")
     st.caption(
-        "⚠️ **Disclaimer:** This is a research & educational tool — not financial advice. "
+        "**Disclaimer:** This is a research & educational tool — not financial advice. "
         "Past backtest performance does not guarantee future results. Walk-forward validation "
         "and significance tests reduce but do not eliminate overfitting risk. Always do your own due diligence."
     )
