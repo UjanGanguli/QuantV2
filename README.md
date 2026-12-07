@@ -194,9 +194,15 @@ QuantV2/
 ├── tests/
 │   ├── test_app.py            # Mocked data layer, Plotly chart, zero-emoji, and AppTest tests
 │   └── test_quant_engine.py   # Offline unit tests for quant_engine
-├── app.py                     # Streamlit UI, sidebar/preset state, and data caching
+├── app.py                     # Streamlit app entrypoint, sidebar, and preset wiring
 ├── charts.py                  # Shared Plotly themes and interactive chart builders
+├── data_layer.py              # Yahoo Finance data fetching, column guards, and caching
 ├── quant_engine.py            # Core quantitative signal, risk, backtest, and stats engine
+├── views/
+│   ├── __init__.py            # View package exports
+│   ├── helpers.py             # Metric card rendering helpers
+│   ├── single_stock.py        # Single-Stock workflow and dashboard tabs
+│   └── cross_sectional.py     # Cross-Sectional portfolio analytics and L/S views
 ├── pyproject.toml             # Ruff and pytest project configuration
 ├── requirements.txt           # Runtime Python dependencies
 ├── requirements-dev.txt       # Development and testing dependencies
