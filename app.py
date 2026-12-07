@@ -1697,6 +1697,7 @@ def main():
                     target_vol=(target_vol if use_vol_sizing else None),
                     max_leverage=max_position,
                     regime_scale=cs_regime_scale,
+                    rank_buffer=rank_buffer,
                 )
 
             # IC Analysis
