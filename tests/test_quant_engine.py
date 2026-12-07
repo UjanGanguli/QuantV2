@@ -25,6 +25,7 @@ from quant_engine import (
     monte_carlo_exit_vectorized,
     normalize_nse_ticker,
     permutation_test_alpha,
+    preprocess_universe,
     rank_universe_cross_sectional,
     run_backtest,
     run_long_short_backtest,
@@ -228,10 +229,11 @@ def test_cross_sectional_pipeline():
         for idx, t in enumerate(tickers)
     }
 
+    preprocessed = preprocess_universe(universe, min_bars=60)
     rank_df = rank_universe_cross_sectional(
         universe, top_n=3, ma_fast=20, ma_slow=50,
         weights=(1.0, 1.0, 1.0), quality_filter=True, regime_aware=True,
-        standardize_cross_sectional=True,
+        standardize_cross_sectional=True, preprocessed_universe=preprocessed,
     )
     assert len(rank_df) == len(tickers)
     assert rank_df["rank"].tolist() == list(range(1, len(tickers) + 1))

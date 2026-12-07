@@ -40,6 +40,7 @@ from quant_engine import (
     monte_carlo_exit_vectorized,
     normalize_nse_ticker,
     permutation_test_alpha,
+    preprocess_universe,
     rank_universe_cross_sectional,
     run_backtest,
     run_long_short_backtest,
@@ -279,12 +280,38 @@ def fetch_data(ticker: str, period: str = "5y", auto_adjust: bool = True) -> pd.
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_multi(tickers: list, period: str = "5y") -> Dict[str, pd.DataFrame]:
-    """Fetch data for multiple tickers."""
-    data = {}
+    """Fetch OHLCV data for multiple tickers in a concurrent batch with per-ticker fallback."""
+    data: Dict[str, pd.DataFrame] = {}
+    if not tickers:
+        return data
+
+    try:
+        batch = yf.download(
+            tickers,
+            period=period,
+            interval="1d",
+            group_by="ticker",
+            auto_adjust=True,
+            threads=True,
+            progress=False,
+        )
+    except Exception:
+        batch = pd.DataFrame()
+
+    if not batch.empty and isinstance(batch.columns, pd.MultiIndex):
+        top_level = set(batch.columns.get_level_values(0))
+        for t in tickers:
+            if t in top_level:
+                sub = batch[t][["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
+                if len(sub) > 100:
+                    data[t] = sub
+
+    # Fallback for any missing ticker
     for t in tickers:
-        df = fetch_data(t, period)
-        if not df.empty and len(df) > 100:
-            data[t] = df
+        if t not in data:
+            df = fetch_data(t, period)
+            if not df.empty and len(df) > 100:
+                data[t] = df
     return data
 
 
@@ -1343,10 +1370,15 @@ def main():
                 st.error("Could not fetch data for any stocks.")
                 return
 
-            with st.spinner(f"Ranking {len(universe_data)} stocks cross-sectionally..."):
+            with st.spinner(f"Preprocessing and ranking {len(universe_data)} stocks cross-sectionally..."):
+                preprocessed = preprocess_universe(
+                    universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
+                    quality_filter=quality_filter, regime_aware=regime_aware, min_bars=60,
+                )
                 rank_df = rank_universe_cross_sectional(
                     universe_data, top_n, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                     quality_filter=quality_filter, regime_aware=regime_aware,
+                    preprocessed_universe=preprocessed,
                 )
 
             if rank_df.empty:
@@ -1364,6 +1396,7 @@ def main():
                     initial_capital=initial_capital, quality_filter=quality_filter,
                     regime_aware=regime_aware, cost_bps=slippage + commission,
                     max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
+                    preprocessed_universe=preprocessed,
                 )
 
             # IC Analysis
@@ -1373,6 +1406,7 @@ def main():
                     ic_results = compute_rolling_ic(
                         universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                         quality_filter=quality_filter, regime_aware=regime_aware,
+                        preprocessed_universe=preprocessed,
                     )
 
             # Long-Short Backtest
@@ -1384,6 +1418,7 @@ def main():
                         top_n, bottom_n, rebal_freq, initial_capital,
                         quality_filter=quality_filter, regime_aware=regime_aware,
                         cost_bps=slippage + commission, rank_buffer=rank_buffer,
+                        preprocessed_universe=preprocessed,
                     )
 
             st.session_state["results_v2"] = {

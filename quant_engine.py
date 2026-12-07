@@ -207,7 +207,7 @@ def detect_regime(df: pd.DataFrame, lookback: int = 60) -> pd.DataFrame:
     out["trend_regime"] = np.where(bull, "bull", np.where(bear, "bear", "neutral"))
 
     out["vol_pctile"] = out["volatility_20d"].rolling(252, min_periods=60).apply(
-        lambda x: sp_stats.percentileofscore(x, x.iloc[-1]) / 100.0, raw=False
+        lambda x: float(np.mean(x <= x[-1])), raw=True
     )
     out["vol_regime"] = np.where(
         out["vol_pctile"] < 0.25, "low_vol",
@@ -972,26 +972,21 @@ def permutation_test_alpha(
 # CROSS-SECTIONAL PORTFOLIO CONSTRUCTION
 # ------------------------------------------------------------------
 
-def rank_universe_cross_sectional(
+def preprocess_universe(
     universe_data: Dict[str, pd.DataFrame],
-    top_n: int = 5,
     ma_fast: int = 20,
     ma_slow: int = 50,
     weights: tuple = (1.0, 1.0, 1.0),
     quality_filter: bool = True,
     regime_aware: bool = True,
-    standardize_cross_sectional: bool = True,
-) -> pd.DataFrame:
-    """
-    Rank all stocks in the universe by multi-factor signal strength and optional
-    cross-sectional percentile/z-score standardization to break zero-score ties.
-    """
-    rankings = []
-
+    min_bars: int = 60,
+) -> Dict[str, pd.DataFrame]:
+    """Compute features, regimes, and signals once for all valid stocks in a universe."""
+    processed: Dict[str, pd.DataFrame] = {}
     for ticker, raw_df in universe_data.items():
         try:
             feat_df = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat_df) < 60:
+            if len(feat_df) < min_bars:
                 continue
             feat_df = detect_regime(feat_df)
             sig_df = generate_signals(
@@ -1002,7 +997,40 @@ def rank_universe_cross_sectional(
                 quality_filter=quality_filter,
                 regime_aware=regime_aware,
             )
+            processed[ticker] = sig_df
+        except Exception:
+            continue
+    return processed
 
+
+def rank_universe_cross_sectional(
+    universe_data: Dict[str, pd.DataFrame],
+    top_n: int = 5,
+    ma_fast: int = 20,
+    ma_slow: int = 50,
+    weights: tuple = (1.0, 1.0, 1.0),
+    quality_filter: bool = True,
+    regime_aware: bool = True,
+    standardize_cross_sectional: bool = True,
+    preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
+) -> pd.DataFrame:
+    """
+    Rank all stocks in the universe by multi-factor signal strength and optional
+    cross-sectional percentile/z-score standardization to break zero-score ties.
+    """
+    processed = (
+        preprocessed_universe
+        if preprocessed_universe is not None
+        else preprocess_universe(
+            universe_data, ma_fast, ma_slow, weights,
+            quality_filter=quality_filter, regime_aware=regime_aware, min_bars=60,
+        )
+    )
+
+    rankings = []
+    for ticker, sig_df in processed.items():
+        try:
+            raw_df = universe_data.get(ticker, sig_df)
             latest = sig_df.iloc[-1]
             recent_5d = sig_df.tail(5)
 
@@ -1298,64 +1326,47 @@ def compute_rolling_ic(
     rolling_window: int = 60,
     quality_filter: bool = True,
     regime_aware: bool = True,
+    preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> dict:
-    """Compute rolling cross-sectional Spearman rank Information Coefficient."""
+    """Compute rolling cross-sectional Spearman rank Information Coefficient using aligned matrices."""
     if forward_days is None:
         forward_days = [5, 10, 20]
 
-    processed = {}
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat) < 100:
-                continue
-            feat = detect_regime(feat)
-            sig = generate_signals(
-                feat,
-                weights[0],
-                weights[1],
-                weights[2],
-                quality_filter=quality_filter,
-                regime_aware=regime_aware,
-            )
-            processed[ticker] = sig
-        except Exception:
-            continue
+    processed = (
+        preprocessed_universe
+        if preprocessed_universe is not None
+        else preprocess_universe(
+            universe_data, ma_fast, ma_slow, weights,
+            quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+        )
+    )
 
     if len(processed) < 5:
         return {"error": "Not enough stocks with valid data"}
 
-    all_indices = [df.index for df in processed.values()]
-    common_start = max(idx.min() for idx in all_indices)
-    common_end = min(idx.max() for idx in all_indices)
-
-    ref_dates = processed[list(processed.keys())[0]].loc[common_start:common_end].index
+    sig_mat = pd.DataFrame({t: df["signal_strength"] for t, df in processed.items()}).sort_index()
+    close_mat = pd.DataFrame({t: df["Close"] for t, df in processed.items()}).sort_index()
+    sig_vals = sig_mat.values
+    dates = sig_mat.index
 
     results = {}
     for fwd in forward_days:
+        if len(dates) <= rolling_window + fwd:
+            continue
+
+        fwd_ret_mat = np.log(close_mat.shift(-fwd) / close_mat).values
         ic_series = []
         ic_dates = []
 
-        for i in range(rolling_window, len(ref_dates) - fwd):
-            date = ref_dates[i]
-
-            signals = []
-            fwd_returns = []
-
-            for df in processed.values():
-                if date in df.index:
-                    loc = df.index.get_loc(date)
-                    if loc + fwd < len(df):
-                        sig_val = df.iloc[loc]["signal_strength"]
-                        fwd_ret = np.log(df.iloc[loc + fwd]["Close"] / df.iloc[loc]["Close"])
-                        signals.append(sig_val)
-                        fwd_returns.append(fwd_ret)
-
-            if len(signals) >= 5:
-                corr, _ = sp_stats.spearmanr(signals, fwd_returns)
+        for i in range(rolling_window, len(dates) - fwd):
+            s_row = sig_vals[i]
+            r_row = fwd_ret_mat[i]
+            valid = np.isfinite(s_row) & np.isfinite(r_row)
+            if valid.sum() >= 5:
+                corr, _ = sp_stats.spearmanr(s_row[valid], r_row[valid])
                 if not np.isnan(corr):
                     ic_series.append(corr)
-                    ic_dates.append(date)
+                    ic_dates.append(dates[i])
 
         if ic_series:
             ic_arr = np.array(ic_series)
@@ -1513,42 +1524,35 @@ def run_long_short_backtest(
     cost_bps: float = 15.0,
     short_borrow_bps_pa: float = 100.0,
     rank_buffer: int = 0,
+    preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> dict:
     """
     Dollar-neutral cross-sectional long-short portfolio backtest with turnover
-    transaction costs and annualized short-borrow drag.
+    transaction costs, short-borrow drag, and matrix-aligned return calculation.
     """
-    processed = {}
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat) < 100:
-                continue
-            feat = detect_regime(feat)
-            sig = generate_signals(
-                feat,
-                weights[0],
-                weights[1],
-                weights[2],
-                quality_filter=quality_filter,
-                regime_aware=regime_aware,
-            )
-            processed[ticker] = sig
-        except Exception:
-            continue
+    processed = (
+        preprocessed_universe
+        if preprocessed_universe is not None
+        else preprocess_universe(
+            universe_data, ma_fast, ma_slow, weights,
+            quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+        )
+    )
 
     if len(processed) < top_n + bottom_n:
         return {"error": "Not enough stocks"}
 
-    all_indices = [df.index for df in processed.values()]
-    common_start = max(idx.min() for idx in all_indices)
-    common_end = min(idx.max() for idx in all_indices)
+    sig_mat = pd.DataFrame({t: df["signal_strength"] for t, df in processed.items()}).sort_index()
+    close_mat = pd.DataFrame({t: df["Close"] for t, df in processed.items()}).sort_index()
+    common_mask = sig_mat.notna().sum(axis=1) >= (top_n + bottom_n)
+    sig_mat = sig_mat.loc[common_mask]
+    close_mat = close_mat.loc[sig_mat.index]
 
-    ref_ticker = list(processed.keys())[0]
-    ref_dates = processed[ref_ticker].loc[common_start:common_end].index
-
-    if len(ref_dates) < rebalance_freq + 10:
+    if len(sig_mat) < rebalance_freq + 10:
         return {"error": "Not enough common dates"}
+
+    log_ret_mat = np.log(close_mat / close_mat.shift(1))
+    ref_dates = sig_mat.index
 
     ls_returns = []
     long_returns = []
@@ -1563,16 +1567,12 @@ def run_long_short_backtest(
 
     for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
         rebal_date = ref_dates[i]
-
-        scores = {}
-        for ticker, df in processed.items():
-            if rebal_date in df.index:
-                scores[ticker] = float(df.loc[rebal_date, "signal_strength"])
-
-        if len(scores) < top_n + bottom_n:
+        row_scores = sig_mat.iloc[i].dropna()
+        if len(row_scores) < top_n + bottom_n:
             continue
 
-        sorted_tickers = sorted(scores, key=scores.get, reverse=True)
+        sorted_tickers = row_scores.sort_values(ascending=False).index.tolist()
+        scores = row_scores.to_dict()
         if rank_buffer > 0 and (prev_longs or prev_shorts):
             long_keep_cutoff = min(len(sorted_tickers), top_n + rank_buffer)
             short_keep_cutoff = max(0, len(sorted_tickers) - bottom_n - rank_buffer)
@@ -1608,7 +1608,6 @@ def run_long_short_backtest(
         prev_longs = long_set
         prev_shorts = short_set
 
-        # Round-trip rebalancing cost: exit replaced names + enter new names on each leg
         rebal_cost = (long_turnover + short_turnover) * 2.0 * (cost_bps / 10000.0)
         turnover_list.append((long_turnover + short_turnover) / 2.0)
 
@@ -1621,36 +1620,21 @@ def run_long_short_backtest(
             "turnover_pct": round((long_turnover + short_turnover) * 50.0, 1),
         })
 
-        for day_offset, j in enumerate(range(i, min(i + rebalance_freq, len(ref_dates) - 1))):
-            date_today = ref_dates[j]
-            date_tomorrow = ref_dates[j + 1]
+        end_idx = min(i + rebalance_freq, len(ref_dates) - 1) + 1
+        period_long = log_ret_mat.iloc[i + 1:end_idx][longs].mean(axis=1)
+        period_short = log_ret_mat.iloc[i + 1:end_idx][shorts].mean(axis=1)
+        valid_mask = period_long.notna() & period_short.notna()
+        valid_dates = period_long.index[valid_mask]
 
-            long_ret = []
-            short_ret = []
-
-            for t in longs:
-                df = processed[t]
-                if date_today in df.index and date_tomorrow in df.index:
-                    r = np.log(df.loc[date_tomorrow, "Close"] / df.loc[date_today, "Close"])
-                    long_ret.append(r)
-
-            for t in shorts:
-                df = processed[t]
-                if date_today in df.index and date_tomorrow in df.index:
-                    r = np.log(df.loc[date_tomorrow, "Close"] / df.loc[date_today, "Close"])
-                    short_ret.append(r)
-
-            if long_ret and short_ret:
-                avg_long = float(np.mean(long_ret))
-                avg_short = float(np.mean(short_ret))
-                day_cost = daily_borrow_cost + (rebal_cost if day_offset == 0 else 0.0)
-                total_cost_drag += day_cost
-                ls_ret = avg_long - avg_short - day_cost
-
-                ls_returns.append(ls_ret)
-                long_returns.append(avg_long)
-                short_returns.append(avg_short)
-                ls_dates.append(date_tomorrow)
+        for day_offset, dt in enumerate(valid_dates):
+            avg_long = float(period_long.loc[dt])
+            avg_short = float(period_short.loc[dt])
+            day_cost = daily_borrow_cost + (rebal_cost if day_offset == 0 else 0.0)
+            total_cost_drag += day_cost
+            ls_returns.append(avg_long - avg_short - day_cost)
+            long_returns.append(avg_long)
+            short_returns.append(avg_short)
+            ls_dates.append(dt)
 
     if not ls_returns:
         return {"error": "No valid trading periods"}
@@ -1705,29 +1689,20 @@ def run_portfolio_backtest(
     cost_bps: float = 15.0,
     risk_free_rate: float = 0.0,
     max_sector_weight: Optional[float] = None,
+    preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
-    `equal_weight`, `inverse_vol`, and `signal_weighted` allocation methods.
+    `equal_weight`, `inverse_vol`, `signal_weighted`, `min_variance`, and `risk_parity`.
     """
-    processed = {}
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat) < 100:
-                continue
-            feat = detect_regime(feat)
-            sig = generate_signals(
-                feat,
-                weights[0],
-                weights[1],
-                weights[2],
-                quality_filter=quality_filter,
-                regime_aware=regime_aware,
-            )
-            processed[ticker] = sig
-        except Exception:
-            continue
+    processed = (
+        preprocessed_universe
+        if preprocessed_universe is not None
+        else preprocess_universe(
+            universe_data, ma_fast, ma_slow, weights,
+            quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+        )
+    )
 
     if len(processed) < max(top_n, 2):
         return {"error": "Not enough stocks"}
