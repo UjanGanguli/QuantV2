@@ -384,14 +384,17 @@ def plot_candlestick_with_signals(df, signals, title="Price Action & Signals"):
     return fig
 
 
-def plot_equity_curve(equity, benchmark_equity=None):
+def plot_equity_curve(equity, benchmark_equity=None, baseline_equity=None, baseline_label="Baseline"):
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=equity.index, y=equity.values, mode="lines",
         line=dict(color="#00e88f", width=2.2),
         fill="tozeroy", fillcolor="rgba(0,232,143,0.06)", name="Strategy"))
     if benchmark_equity is not None:
         fig.add_trace(go.Scatter(x=benchmark_equity.index, y=benchmark_equity.values, mode="lines",
-            line=dict(color="#6b6b80", width=1.5, dash="dot"), name="Buy & Hold"))
+            line=dict(color="#6b6b80", width=1.5, dash="dot"), name="Benchmark"))
+    if baseline_equity is not None:
+        fig.add_trace(go.Scatter(x=baseline_equity.index, y=baseline_equity.values, mode="lines",
+            line=dict(color="#ffb347", width=1.6, dash="dash"), name=baseline_label))
     fig.update_layout(**CHART_LAYOUT, height=350, title="Equity Curve (₹)")
     return fig
 
@@ -754,6 +757,20 @@ def main():
             )
         else:
             st.markdown("##### 📌 Portfolio Settings")
+            selected_universe = st.multiselect(
+                "Universe Tickers",
+                options=list(STOCK_UNIVERSE.keys()),
+                default=list(STOCK_UNIVERSE.keys()),
+                format_func=lambda x: x.replace(".NS", ""),
+            )
+            extra_universe_raw = st.text_input(
+                "Extra NSE tickers (comma-separated)",
+                placeholder="e.g. HCLTECH, TRENT.NS",
+            )
+            extra_universe = [
+                normalize_nse_ticker(sym) for sym in extra_universe_raw.split(",") if normalize_nse_ticker(sym)
+            ]
+            cs_universe_tickers = list(dict.fromkeys(selected_universe + extra_universe))
             top_n = st.slider("Top N Stocks", 3, 10, 5)
             port_method = st.selectbox(
                 "Weighting Method",
@@ -805,6 +822,21 @@ def main():
         initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000)
         slippage = st.number_input("Base Slippage (bps)", value=5, step=1)
         commission = st.number_input("Commission (bps)", value=10, step=1)
+        execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"])
+        include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False)
+        risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5) / 100.0
+
+        with st.expander("Advanced Engine & Stop Settings"):
+            atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5)
+            trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1) / 100.0
+            min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1)
+            max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5)
+            exit_mc_threshold = st.number_input("MC Exit Threshold", min_value=0.90, max_value=1.10, value=1.005, step=0.005, format="%.3f")
+            rsi_exit = st.number_input("RSI Exit Level", min_value=50, max_value=95, value=70, step=5)
+            mc_exit_horizon = st.number_input("MC Exit Horizon (days)", min_value=1, max_value=30, value=5, step=1)
+            mc_exit_sims = st.number_input("MC Exit Simulations", min_value=100, max_value=2000, value=500, step=100)
+            lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10)
+            random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1)
 
         st.markdown("---")
         st.markdown("##### 🔬 Validation")
@@ -852,9 +884,21 @@ def main():
                 initial_capital=initial_capital,
                 target_vol=target_vol,
                 max_position_pct=max_position,
+                exit_mc_threshold=float(exit_mc_threshold),
+                rsi_exit=float(rsi_exit),
                 base_slippage_bps=slippage,
                 commission_bps=commission,
                 use_vol_sizing=use_vol_sizing,
+                mc_exit_horizon=int(mc_exit_horizon),
+                mc_exit_sims=int(mc_exit_sims),
+                lookback=int(lookback),
+                random_seed=int(random_seed),
+                execution_timing=execution_timing,
+                include_nse_charges=include_nse_charges,
+                atr_stop_mult=float(atr_stop_mult_val) if atr_stop_mult_val > 0 else None,
+                trailing_stop_pct=float(trailing_stop_val) if trailing_stop_val > 0 else None,
+                max_hold_days=int(max_hold_days_val) if max_hold_days_val > 0 else None,
+                min_hold_days=int(min_hold_days),
             )
 
             ticker_label = STOCK_UNIVERSE.get(selected_ticker, selected_ticker)
@@ -891,7 +935,9 @@ def main():
                 bench_equity = bench_series / bench_series.iloc[0] * initial_capital
                 bench_returns = bench_equity.pct_change().dropna()
 
-            metrics = compute_metrics(bt_result["equity"], initial_capital, bench_returns)
+            metrics = compute_metrics(
+                bt_result["equity"], initial_capital, bench_returns, risk_free_rate=risk_free_rate,
+            )
             strat_returns = bt_result["equity"].pct_change().dropna()
 
             # Walk-forward
@@ -905,8 +951,12 @@ def main():
             perm_results = None
             if run_sig_test and len(strat_returns) > 30:
                 with st.spinner("Running significance tests (bootstrap + permutation)..."):
-                    sig_results = bootstrap_sharpe_ci(strat_returns)
-                    perm_results = permutation_test_alpha(strat_returns, bench_returns)
+                    sig_results = bootstrap_sharpe_ci(
+                        strat_returns, risk_free_rate=risk_free_rate, seed=int(random_seed),
+                    )
+                    perm_results = permutation_test_alpha(
+                        strat_returns, bench_returns, seed=int(random_seed),
+                    )
 
             # Factor correlation diagnostics
             with st.spinner("Computing factor correlation diagnostics..."):
@@ -1002,6 +1052,43 @@ def main():
                 cost_drag = bt['total_costs'] / config.initial_capital * 100
                 st.markdown(render_metric_card("Cost Drag", f"{cost_drag:.2f}%", "metric-negative"), unsafe_allow_html=True)
 
+            # Baseline comparison controls
+            bcol1, bcol2, _ = st.columns([1, 1, 2])
+            with bcol1:
+                if st.button("Pin Current Run as Baseline"):
+                    st.session_state["baseline_v2"] = {
+                        "equity": bt["equity"].copy(),
+                        "metrics": dict(metrics),
+                        "total_costs": bt["total_costs"],
+                        "label": f"Baseline ({STOCK_UNIVERSE.get(ticker, ticker)})",
+                    }
+            with bcol2:
+                if "baseline_v2" in st.session_state and st.button("Clear Baseline"):
+                    del st.session_state["baseline_v2"]
+
+            baseline = st.session_state.get("baseline_v2")
+            if baseline is not None:
+                bm = baseline["metrics"]
+                comp_df = pd.DataFrame([
+                    {
+                        "Run": "Current",
+                        "Total Return (%)": metrics.get("Total Return (%)", 0),
+                        "CAGR (%)": metrics.get("CAGR (%)", 0),
+                        "Sharpe Ratio": metrics.get("Sharpe Ratio", 0),
+                        "Max Drawdown (%)": metrics.get("Max Drawdown (%)", 0),
+                        "Total Costs (₹)": round(bt["total_costs"], 0),
+                    },
+                    {
+                        "Run": baseline["label"],
+                        "Total Return (%)": bm.get("Total Return (%)", 0),
+                        "CAGR (%)": bm.get("CAGR (%)", 0),
+                        "Sharpe Ratio": bm.get("Sharpe Ratio", 0),
+                        "Max Drawdown (%)": bm.get("Max Drawdown (%)", 0),
+                        "Total Costs (₹)": round(baseline["total_costs"], 0),
+                    },
+                ])
+                st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
             st.markdown("###")
 
             # ── TABS ──
@@ -1028,7 +1115,9 @@ def main():
             with tabs[1]:
                 col_eq, col_dd = st.columns([1, 1])
                 with col_eq:
-                    st.plotly_chart(plot_equity_curve(bt["equity"], bench_equity), use_container_width=True)
+                    base_eq = baseline["equity"] if baseline is not None else None
+                    base_lbl = baseline["label"] if baseline is not None else "Baseline"
+                    st.plotly_chart(plot_equity_curve(bt["equity"], bench_equity, base_eq, base_lbl), use_container_width=True)
                 with col_dd:
                     st.plotly_chart(plot_drawdown(bt["equity"]), use_container_width=True)
                 st.plotly_chart(plot_monthly_returns(bt["equity"]), use_container_width=True)
@@ -1179,6 +1268,12 @@ def main():
 
                     st.markdown("##### Full Cost Schedule")
                     st.dataframe(cost_sensitivity, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "Download Cost Sensitivity CSV",
+                        data=cost_sensitivity.to_csv(index=False).encode("utf-8"),
+                        file_name=f"{ticker.replace('.NS', '')}_cost_sensitivity.csv",
+                        mime="text/csv",
+                    )
 
             with tabs[7]:
                 wf_results = res.get("wf_results")
@@ -1292,6 +1387,21 @@ def main():
                                     f"{avg_pnl:+.2f}% avg ({len(pnls)} trades)")
 
                     st.dataframe(trade_df, use_container_width=True, hide_index=True)
+                    dl1, dl2, _ = st.columns([1, 1, 2])
+                    with dl1:
+                        st.download_button(
+                            "Download Trade Log CSV",
+                            data=trade_df.to_csv(index=False).encode("utf-8"),
+                            file_name=f"{ticker.replace('.NS', '')}_trades.csv",
+                            mime="text/csv",
+                        )
+                    with dl2:
+                        st.download_button(
+                            "Download Trade Log JSON",
+                            data=trade_df.to_json(orient="records", indent=2).encode("utf-8"),
+                            file_name=f"{ticker.replace('.NS', '')}_trades.json",
+                            mime="application/json",
+                        )
                 else:
                     st.info("No trades were executed. Try adjusting the factor weights or MA periods.")
 
@@ -1363,9 +1473,14 @@ def main():
     # ══════════════════════════════════════════════════════════
     elif mode == "Cross-Sectional":
         if run_btn:
-            with st.spinner("Fetching data for entire universe..."):
-                universe_data = fetch_multi(list(STOCK_UNIVERSE.keys()), period)
+            if not cs_universe_tickers:
+                st.error("Please select or enter at least one ticker for Cross-Sectional mode.")
+                return
 
+            with st.spinner("Fetching data for entire universe..."):
+                universe_data = fetch_multi(cs_universe_tickers, period)
+
+            skipped_tickers = [t for t in cs_universe_tickers if t not in universe_data]
             if not universe_data:
                 st.error("Could not fetch data for any stocks.")
                 return
@@ -1395,6 +1510,7 @@ def main():
                     top_n=top_n, method=port_method, rebalance_freq=rebal_freq,
                     initial_capital=initial_capital, quality_filter=quality_filter,
                     regime_aware=regime_aware, cost_bps=slippage + commission,
+                    risk_free_rate=risk_free_rate,
                     max_sector_weight=max_sector_pct if max_sector_pct < 1.0 else None,
                     preprocessed_universe=preprocessed,
                 )
@@ -1432,6 +1548,7 @@ def main():
                 "ls_result": ls_result,
                 "port_bt": port_bt,
                 "initial_capital": initial_capital,
+                "skipped_tickers": skipped_tickers,
             }
 
         if "results_v2" in st.session_state and st.session_state["results_v2"].get("mode") == "cross_sectional":
@@ -1440,6 +1557,9 @@ def main():
             weights = res["weights"]
             top_n_val = res["top_n"]
             alloc_capital = res.get("initial_capital", initial_capital)
+            skipped = res.get("skipped_tickers", [])
+            if skipped:
+                st.warning(f"Skipped tickers (insufficient data or fetch failed): {', '.join(skipped)}")
 
             st.markdown('<div class="section-title">📊 Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
 
@@ -1460,6 +1580,12 @@ def main():
                 "Rolling Sharpe", "20d Return (%)"]
 
             st.dataframe(display_df, use_container_width=True, hide_index=True, height=500)
+            st.download_button(
+                "Download Universe Rankings CSV",
+                data=display_df.to_csv(index=False).encode("utf-8"),
+                file_name="universe_rankings.csv",
+                mime="text/csv",
+            )
 
             # Portfolio allocation
             st.markdown('<div class="section-title">💼 Portfolio Allocation</div>', unsafe_allow_html=True)
@@ -1477,6 +1603,12 @@ def main():
                 wcol1, wcol2 = st.columns([1, 1])
                 with wcol1:
                     st.dataframe(weight_df, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "Download Portfolio Allocation CSV",
+                        data=weight_df.to_csv(index=False).encode("utf-8"),
+                        file_name="portfolio_allocation.csv",
+                        mime="text/csv",
+                    )
                     sector_df = (
                         weight_df.groupby("Sector", as_index=False)["Weight (%)"].sum()
                         .sort_values("Weight (%)", ascending=False)
@@ -1619,6 +1751,12 @@ def main():
                     rebal_df["longs"] = rebal_df["longs"].apply(lambda x: ", ".join(x))
                     rebal_df["shorts"] = rebal_df["shorts"].apply(lambda x: ", ".join(x))
                     st.dataframe(rebal_df, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "Download Rebalance Log CSV",
+                        data=rebal_df.to_csv(index=False).encode("utf-8"),
+                        file_name="long_short_rebalance_log.csv",
+                        mime="text/csv",
+                    )
 
             elif ls_result and "error" in ls_result:
                 st.markdown('<div class="section-title">⚖️ Long-Short Backtest</div>', unsafe_allow_html=True)
