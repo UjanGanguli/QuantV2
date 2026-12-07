@@ -7,7 +7,7 @@ execution cost modeling, event-driven and cross-sectional backtesting,
 walk-forward validation, and statistical significance testing.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import Dict, List, Optional, Tuple
 import numpy as np
@@ -91,6 +91,7 @@ def compute_features(
     ma_fast: int = 20,
     ma_slow: int = 50,
     rsi_window: int = 14,
+    use_wilder_rsi: bool = True,
 ) -> pd.DataFrame:
     """
     Compute technical, volatility, liquidity, and quality features from OHLCV data.
@@ -117,10 +118,16 @@ def compute_features(
     out["ma_slow"] = out["Close"].rolling(ma_slow).mean()
     out["ma_spread"] = (out["ma_fast"] - out["ma_slow"]) / out["ma_slow"] * 100
 
-    # RSI
+    # RSI (Wilder exponential smoothing by default, or simple rolling mean)
     delta = out["Close"].diff()
-    gain = delta.where(delta > 0, 0.0).rolling(rsi_window).mean()
-    loss = (-delta.where(delta < 0, 0.0)).rolling(rsi_window).mean()
+    up = delta.where(delta > 0, 0.0)
+    down = -delta.where(delta < 0, 0.0)
+    if use_wilder_rsi:
+        gain = up.ewm(alpha=1.0 / rsi_window, min_periods=rsi_window, adjust=False).mean()
+        loss = down.ewm(alpha=1.0 / rsi_window, min_periods=rsi_window, adjust=False).mean()
+    else:
+        gain = up.rolling(rsi_window).mean()
+        loss = down.rolling(rsi_window).mean()
     rs = gain / loss.replace(0.0, np.nan)
     out["RSI"] = np.where(loss == 0, 100.0, 100.0 - (100.0 / (1.0 + rs)))
 
@@ -348,6 +355,7 @@ def compute_position_size(
     target_vol: float = 0.15,
     max_position_pct: float = 1.0,
     signal_strength: float = 1.0,
+    integer_shares: bool = False,
 ) -> float:
     """
     Volatility-targeted share count scaled by signal strength and capped at max_position_pct.
@@ -359,6 +367,8 @@ def compute_position_size(
     capped_pct = min(raw_pct, max_position_pct)
 
     shares = (capital * capped_pct) / price
+    if integer_shares:
+        shares = np.floor(shares)
     return max(float(shares), 0.0)
 
 
@@ -433,6 +443,8 @@ class BacktestConfig:
     trailing_stop_pct: Optional[float] = None
     max_hold_days: Optional[int] = None
     min_hold_days: int = 0
+    integer_shares: bool = False
+    check_intraday_stops: bool = True
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
@@ -458,6 +470,8 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     returns_arr = df["returns"].values
     close_arr = df["Close"].values
     open_arr = df["Open"].values if "Open" in df.columns else close_arr
+    high_arr = df["High"].values if "High" in df.columns else close_arr
+    low_arr = df["Low"].values if "Low" in df.columns else close_arr
     rsi_arr = df["RSI"].values
     signal_arr = df["signal"].values
     vol_arr = df["volatility_20d"].values
@@ -492,9 +506,10 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
                 config.target_vol,
                 config.max_position_pct,
                 signal_strength=min(sig_strength / 2.0, 1.0),
+                integer_shares=config.integer_shares,
             )
         else:
-            qty = capital / fill_price
+            qty = np.floor(capital / fill_price) if config.integer_shares else (capital / fill_price)
 
         if qty <= 0:
             return
@@ -513,7 +528,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 
         if trade_value + cost > capital:
             scale = capital / (trade_value + cost)
-            qty *= scale
+            qty = float(np.floor(qty * scale)) if config.integer_shares else (qty * scale)
+            if qty <= 0:
+                return
             trade_value = qty * fill_price
             cost = estimate_execution_cost(
                 trade_value,
@@ -591,6 +608,8 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     for i in range(lookback, len(df)):
         close_price = float(close_arr[i])
         open_price = float(open_arr[i])
+        high_price = float(high_arr[i])
+        low_price = float(low_arr[i])
         regime = str(regime_arr[i])
 
         # Execute deferred t+1 orders at current bar open/close
@@ -616,7 +635,7 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             exit_threshold = config.exit_mc_threshold
             rsi_exit = config.rsi_exit
 
-        # Evaluate signals & exits on bar i close
+        # Evaluate signals & exits on bar i
         if position == 0 and sig == 1:
             if timing == "same_close":
                 _execute_buy(i, close_price, float(vol_arr[i]), float(signal_strength_arr[i]), regime)
@@ -625,16 +644,24 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
                 pending_signal_strength = float(signal_strength_arr[i])
 
         elif position > 0:
-            peak_price = max(peak_price, close_price)
+            peak_price = max(peak_price, high_price if config.check_intraday_stops else close_price)
             exit_reason: Optional[str] = None
+            intraday_fill: Optional[float] = None
+            stop_probe = low_price if config.check_intraday_stops else close_price
 
             if config.atr_stop_mult is not None and config.atr_stop_mult > 0 and entry_atr > 0:
-                if close_price <= entry_price - config.atr_stop_mult * entry_atr:
+                atr_stop_level = entry_price - config.atr_stop_mult * entry_atr
+                if stop_probe <= atr_stop_level:
                     exit_reason = "ATR_STOP"
+                    if config.check_intraday_stops:
+                        intraday_fill = min(open_price, atr_stop_level)
 
             if exit_reason is None and config.trailing_stop_pct is not None and config.trailing_stop_pct > 0:
-                if close_price <= peak_price * (1.0 - config.trailing_stop_pct):
+                trail_level = peak_price * (1.0 - config.trailing_stop_pct)
+                if stop_probe <= trail_level:
                     exit_reason = "TRAILING_STOP"
+                    if config.check_intraday_stops:
+                        intraday_fill = min(open_price, trail_level)
 
             if exit_reason is None and config.max_hold_days is not None and config.max_hold_days > 0:
                 if (i - entry_bar_idx) >= config.max_hold_days:
@@ -656,7 +683,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
                         exit_reason = "RSI"
 
             if exit_reason is not None:
-                if timing == "same_close":
+                if intraday_fill is not None:
+                    _execute_sell(i, max(intraday_fill, 0.01), regime, exit_reason)
+                elif timing == "same_close":
                     _execute_sell(i, close_price, regime, exit_reason)
                 else:
                     pending_action = "SELL"
@@ -737,25 +766,10 @@ def run_walk_forward(
         train_lookback = min(config.lookback, max(15, len(train_data) // 3))
         test_lookback = min(config.lookback, max(15, len(test_data) // 3))
 
-        best_cfg = BacktestConfig(
-            initial_capital=config.initial_capital,
-            target_vol=config.target_vol,
-            max_position_pct=config.max_position_pct,
-            exit_mc_threshold=config.exit_mc_threshold,
-            rsi_exit=config.rsi_exit,
-            base_slippage_bps=config.base_slippage_bps,
-            commission_bps=config.commission_bps,
-            use_vol_sizing=config.use_vol_sizing,
-            mc_exit_horizon=config.mc_exit_horizon,
+        best_cfg = replace(
+            config,
             mc_exit_sims=min(config.mc_exit_sims, 150),
             lookback=train_lookback,
-            random_seed=config.random_seed,
-            execution_timing=config.execution_timing,
-            include_nse_charges=config.include_nse_charges,
-            atr_stop_mult=config.atr_stop_mult,
-            trailing_stop_pct=config.trailing_stop_pct,
-            max_hold_days=config.max_hold_days,
-            min_hold_days=config.min_hold_days,
         )
 
         best_train_score = -1e9
@@ -765,26 +779,7 @@ def run_walk_forward(
         if len(train_data) >= train_lookback + 15:
             for mc_th in mc_candidates:
                 for rsi_th in rsi_candidates:
-                    cand_cfg = BacktestConfig(
-                        initial_capital=best_cfg.initial_capital,
-                        target_vol=best_cfg.target_vol,
-                        max_position_pct=best_cfg.max_position_pct,
-                        exit_mc_threshold=mc_th,
-                        rsi_exit=rsi_th,
-                        base_slippage_bps=best_cfg.base_slippage_bps,
-                        commission_bps=best_cfg.commission_bps,
-                        use_vol_sizing=best_cfg.use_vol_sizing,
-                        mc_exit_horizon=best_cfg.mc_exit_horizon,
-                        mc_exit_sims=best_cfg.mc_exit_sims,
-                        lookback=train_lookback,
-                        random_seed=best_cfg.random_seed,
-                        execution_timing=best_cfg.execution_timing,
-                        include_nse_charges=best_cfg.include_nse_charges,
-                        atr_stop_mult=best_cfg.atr_stop_mult,
-                        trailing_stop_pct=best_cfg.trailing_stop_pct,
-                        max_hold_days=best_cfg.max_hold_days,
-                        min_hold_days=best_cfg.min_hold_days,
-                    )
+                    cand_cfg = replace(best_cfg, exit_mc_threshold=mc_th, rsi_exit=rsi_th)
                     train_bt = run_backtest(train_data, cand_cfg)
                     score = _score_sharpe(train_bt["equity"])
                     if score > best_train_score:
@@ -792,25 +787,11 @@ def run_walk_forward(
                         best_mc = mc_th
                         best_rsi = rsi_th
 
-        oos_cfg = BacktestConfig(
-            initial_capital=config.initial_capital,
-            target_vol=config.target_vol,
-            max_position_pct=config.max_position_pct,
+        oos_cfg = replace(
+            config,
             exit_mc_threshold=best_mc,
             rsi_exit=best_rsi,
-            base_slippage_bps=config.base_slippage_bps,
-            commission_bps=config.commission_bps,
-            use_vol_sizing=config.use_vol_sizing,
-            mc_exit_horizon=config.mc_exit_horizon,
-            mc_exit_sims=config.mc_exit_sims,
             lookback=test_lookback,
-            random_seed=config.random_seed,
-            execution_timing=config.execution_timing,
-            include_nse_charges=config.include_nse_charges,
-            atr_stop_mult=config.atr_stop_mult,
-            trailing_stop_pct=config.trailing_stop_pct,
-            max_hold_days=config.max_hold_days,
-            min_hold_days=config.min_hold_days,
         )
 
         bt = run_backtest(test_data, oos_cfg)
@@ -1446,25 +1427,10 @@ def cost_sensitivity_analysis(
 
     results = []
     for total_cost in cost_range_bps:
-        config = BacktestConfig(
-            initial_capital=base_config.initial_capital,
-            target_vol=base_config.target_vol,
-            max_position_pct=base_config.max_position_pct,
-            exit_mc_threshold=base_config.exit_mc_threshold,
-            rsi_exit=base_config.rsi_exit,
+        config = replace(
+            base_config,
             base_slippage_bps=total_cost // 2,
             commission_bps=total_cost - total_cost // 2,
-            use_vol_sizing=base_config.use_vol_sizing,
-            mc_exit_horizon=base_config.mc_exit_horizon,
-            mc_exit_sims=base_config.mc_exit_sims,
-            lookback=base_config.lookback,
-            random_seed=base_config.random_seed,
-            execution_timing=base_config.execution_timing,
-            include_nse_charges=base_config.include_nse_charges,
-            atr_stop_mult=base_config.atr_stop_mult,
-            trailing_stop_pct=base_config.trailing_stop_pct,
-            max_hold_days=base_config.max_hold_days,
-            min_hold_days=base_config.min_hold_days,
         )
 
         bt = run_backtest(df, config)

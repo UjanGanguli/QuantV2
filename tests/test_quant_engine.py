@@ -339,3 +339,37 @@ def test_sector_caps_rank_buffer_and_min_hold_days():
     assert all(t["hold_days"] >= 5 for t in sells)
 
 
+def test_wilder_rsi_integer_shares_and_intraday_low_stop():
+    raw = make_synthetic_ohlcv(n_days=260, drift=0.001, seed=77)
+    wilder = compute_features(raw, use_wilder_rsi=True)
+    sma = compute_features(raw, use_wilder_rsi=False)
+    assert not np.allclose(wilder["RSI"].values, sma["RSI"].values)
+
+    shares_int = compute_position_size(
+        capital=100_000.0, price=333.0, current_vol=0.20,
+        target_vol=0.15, max_position_pct=1.0, signal_strength=1.0,
+        integer_shares=True,
+    )
+    assert shares_int == float(int(shares_int))
+
+    # Trigger entry then intraday Low spike below ATR stop while Close stays high
+    df = generate_signals(detect_regime(wilder))
+    df.iloc[65, df.columns.get_loc("signal")] = 1
+    df.iloc[68, df.columns.get_loc("Low")] *= 0.65
+    cfg = BacktestConfig(
+        initial_capital=100_000.0,
+        use_vol_sizing=False,
+        integer_shares=True,
+        execution_timing="next_open",
+        check_intraday_stops=True,
+        atr_stop_mult=1.5,
+        mc_exit_sims=50,
+    )
+    bt = run_backtest(df, cfg)
+    buys = [t for t in bt["trades"] if t["type"] == "BUY"]
+    sells = [t for t in bt["trades"] if t["type"] == "SELL"]
+    assert all(t["shares"] == float(int(t["shares"])) for t in buys)
+    assert any(t["reason"] == "ATR_STOP" for t in sells)
+
+
+

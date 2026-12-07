@@ -825,9 +825,12 @@ def main():
         commission = st.number_input("Commission (bps)", value=10, step=1)
         execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"])
         include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False)
+        integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False)
         risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5) / 100.0
 
         with st.expander("Advanced Engine & Stop Settings"):
+            use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True)
+            check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True)
             atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5)
             trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1) / 100.0
             min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1)
@@ -900,6 +903,8 @@ def main():
                 trailing_stop_pct=float(trailing_stop_val) if trailing_stop_val > 0 else None,
                 max_hold_days=int(max_hold_days_val) if max_hold_days_val > 0 else None,
                 min_hold_days=int(min_hold_days),
+                integer_shares=integer_shares,
+                check_intraday_stops=check_intraday_stops,
             )
 
             ticker_label = STOCK_UNIVERSE.get(selected_ticker, selected_ticker)
@@ -911,7 +916,7 @@ def main():
                 return
 
             with st.spinner("Computing features, regime & signals..."):
-                featured_df = compute_features(raw_df, ma_fast, ma_slow)
+                featured_df = compute_features(raw_df, ma_fast, ma_slow, use_wilder_rsi=use_wilder_rsi)
                 featured_df = detect_regime(featured_df)
                 signal_df = generate_signals(featured_df, wt_mom, wt_mr, wt_vol,
                     quality_filter=quality_filter, regime_aware=regime_aware)
