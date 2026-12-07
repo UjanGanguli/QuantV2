@@ -84,6 +84,12 @@ streamlit run app.py
 
 The interactive dashboard will open in your browser at `http://localhost:8501`.
 
+### Running Tests
+
+```bash
+python -m pytest -v
+```
+
 ## Quantitative Methodology
 
 ### 1. Feature Engineering (`compute_features`)
@@ -190,7 +196,7 @@ In **Cross-Sectional** mode, the dashboard provides:
 
 ## Stock Universe
 
-Pre-configured NSE large-cap universe (`STOCK_UNIVERSE` in `app.py`):
+Pre-configured NSE large-cap universe (`STOCK_UNIVERSE` in `quant_engine.py`), plus optional custom NSE ticker input in Single Stock mode:
 
 | Ticker | Company | Ticker | Company |
 |--------|---------|--------|---------|
@@ -209,11 +215,14 @@ Pre-configured NSE large-cap universe (`STOCK_UNIVERSE` in `app.py`):
 
 ```text
 QuantV2/
-├── app.py              # Streamlit application, signal engine, backtester, and charts
-├── requirements.txt    # Python package dependencies
-├── README.md           # Project documentation
-├── LICENSE             # MIT License
-└── .gitignore          # Git ignore rules for Python, virtualenvs, and Streamlit
+├── app.py                     # Streamlit UI, data caching, and Plotly visualizations
+├── quant_engine.py            # Core quantitative signal, sizing, backtest, and stats engine
+├── tests/
+│   └── test_quant_engine.py   # Unit tests for quant_engine
+├── requirements.txt           # Python package dependencies
+├── README.md                  # Project documentation
+├── LICENSE                    # MIT License
+└── .gitignore                 # Git ignore rules for Python, caches, virtualenvs, and Streamlit
 ```
 
 ## Disclaimer

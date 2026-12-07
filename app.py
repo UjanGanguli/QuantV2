@@ -12,16 +12,36 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
-import plotly.express as px
 from plotly.subplots import make_subplots
 import yfinance as yf
-from datetime import datetime, timedelta
-from scipy import stats as sp_stats
-from scipy.optimize import minimize
-from dataclasses import dataclass, field
-from typing import Dict, List, Tuple, Optional
+from typing import Dict
 import warnings
-import time
+
+from quant_engine import (
+    STOCK_UNIVERSE,
+    BacktestConfig,
+    RegimeState,
+    bootstrap_sharpe_ci,
+    compute_factor_correlations,
+    compute_features,
+    compute_metrics,
+    compute_position_size,
+    compute_rolling_ic,
+    construct_portfolio_weights,
+    cost_sensitivity_analysis,
+    detect_regime,
+    estimate_execution_cost,
+    find_breakeven_cost,
+    generate_signals,
+    monte_carlo_cone,
+    monte_carlo_exit_vectorized,
+    normalize_nse_ticker,
+    permutation_test_alpha,
+    rank_universe_cross_sectional,
+    run_backtest,
+    run_long_short_backtest,
+    run_walk_forward,
+)
 
 warnings.filterwarnings("ignore")
 
@@ -237,34 +257,6 @@ st.markdown("""
 
 
 # ══════════════════════════════════════════════════════════════════
-# STOCK UNIVERSE
-# ══════════════════════════════════════════════════════════════════
-
-STOCK_UNIVERSE = {
-    "RELIANCE.NS": "Reliance Industries",
-    "TCS.NS": "Tata Consultancy Services",
-    "INFY.NS": "Infosys",
-    "HDFCBANK.NS": "HDFC Bank",
-    "ICICIBANK.NS": "ICICI Bank",
-    "BHARTIARTL.NS": "Bharti Airtel",
-    "SBIN.NS": "State Bank of India",
-    "ITC.NS": "ITC Limited",
-    "LT.NS": "Larsen & Toubro",
-    "WIPRO.NS": "Wipro",
-    "HINDUNILVR.NS": "Hindustan Unilever",
-    "KOTAKBANK.NS": "Kotak Mahindra Bank",
-    "MARUTI.NS": "Maruti Suzuki",
-    "TATAMOTORS.NS": "Tata Motors",
-    "TATASTEEL.NS": "Tata Steel",
-    "AXISBANK.NS": "Axis Bank",
-    "BAJFINANCE.NS": "Bajaj Finance",
-    "SUNPHARMA.NS": "Sun Pharma",
-    "TITAN.NS": "Titan Company",
-    "ADANIENT.NS": "Adani Enterprises",
-}
-
-
-# ══════════════════════════════════════════════════════════════════
 # DATA LAYER
 # ══════════════════════════════════════════════════════════════════
 
@@ -290,850 +282,6 @@ def fetch_multi(tickers: list, period: str = "5y") -> Dict[str, pd.DataFrame]:
         if not df.empty and len(df) > 100:
             data[t] = df
     return data
-
-
-# ══════════════════════════════════════════════════════════════════
-# FEATURE ENGINEERING
-# ══════════════════════════════════════════════════════════════════
-
-def compute_features(
-    df: pd.DataFrame,
-    ma_fast: int = 20,
-    ma_slow: int = 50,
-    rsi_window: int = 14,
-) -> pd.DataFrame:
-    """
-    Feature Engineering Pipeline
-    ─────────────────────────────
-    1.  Log returns
-    2.  Dual moving averages (trend)
-    3.  RSI (momentum oscillator)
-    4.  Realized volatility — 20d and 60d (risk)
-    5.  Volume Z-score (participation)
-    6.  MACD (trend confirmation)
-    7.  Bollinger Band width (volatility regime)
-    8.  Average True Range (execution cost proxy)
-    9.  Rolling Sharpe (quality filter)
-    10. Return skewness (tail risk)
-    """
-    out = df.copy()
-
-    # Log returns
-    out["returns"] = np.log(out["Close"] / out["Close"].shift(1))
-
-    # Moving averages
-    out["ma_fast"] = out["Close"].rolling(ma_fast).mean()
-    out["ma_slow"] = out["Close"].rolling(ma_slow).mean()
-    out["ma_spread"] = (out["ma_fast"] - out["ma_slow"]) / out["ma_slow"] * 100
-
-    # RSI
-    delta = out["Close"].diff()
-    gain = delta.where(delta > 0, 0.0).rolling(rsi_window).mean()
-    loss = (-delta.where(delta < 0, 0.0)).rolling(rsi_window).mean()
-    rs = gain / loss
-    out["RSI"] = 100 - (100 / (1 + rs))
-
-    # Realized Volatility — dual horizon
-    out["volatility_20d"] = out["returns"].rolling(20).std() * np.sqrt(252)
-    out["volatility_60d"] = out["returns"].rolling(60).std() * np.sqrt(252)
-    out["volatility"] = out["volatility_20d"]  # backward compat
-
-    # Vol regime ratio (short/long vol — >1 means vol expanding)
-    out["vol_regime_ratio"] = out["volatility_20d"] / out["volatility_60d"]
-
-    # Volume Z-Score
-    vol_mean = out["Volume"].rolling(20).mean()
-    vol_std = out["Volume"].rolling(20).std()
-    out["vol_z"] = (out["Volume"] - vol_mean) / vol_std
-
-    # MACD
-    ema12 = out["Close"].ewm(span=12, adjust=False).mean()
-    ema26 = out["Close"].ewm(span=26, adjust=False).mean()
-    out["MACD"] = ema12 - ema26
-    out["MACD_signal"] = out["MACD"].ewm(span=9, adjust=False).mean()
-    out["MACD_hist"] = out["MACD"] - out["MACD_signal"]
-
-    # Bollinger Bands
-    bb_ma = out["Close"].rolling(20).mean()
-    bb_std = out["Close"].rolling(20).std()
-    out["BB_upper"] = bb_ma + 2 * bb_std
-    out["BB_lower"] = bb_ma - 2 * bb_std
-    out["BB_width"] = (out["BB_upper"] - out["BB_lower"]) / bb_ma * 100
-    out["BB_pctB"] = (out["Close"] - out["BB_lower"]) / (out["BB_upper"] - out["BB_lower"])
-
-    # Average True Range (14-period) — for execution cost modeling
-    high_low = out["High"] - out["Low"]
-    high_close = (out["High"] - out["Close"].shift(1)).abs()
-    low_close = (out["Low"] - out["Close"].shift(1)).abs()
-    true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
-    out["ATR"] = true_range.rolling(14).mean()
-    out["ATR_pct"] = out["ATR"] / out["Close"] * 100
-
-    # Rolling 60-day Sharpe (quality filter)
-    out["rolling_sharpe"] = (
-        out["returns"].rolling(60).mean() / out["returns"].rolling(60).std()
-    ) * np.sqrt(252)
-
-    # Rolling 60-day skewness (tail risk)
-    out["return_skew"] = out["returns"].rolling(60).skew()
-
-    # Average daily volume (for capacity/impact)
-    out["adv_20d"] = out["Volume"].rolling(20).mean()
-
-    out.dropna(inplace=True)
-    return out
-
-
-# ══════════════════════════════════════════════════════════════════
-# REGIME DETECTION
-# ══════════════════════════════════════════════════════════════════
-
-@dataclass
-class RegimeState:
-    label: str          # "bull", "bear", "neutral"
-    vol_regime: str     # "low_vol", "normal", "high_vol"
-    confidence: float   # 0-1
-
-def detect_regime(df: pd.DataFrame, lookback: int = 60) -> pd.DataFrame:
-    """
-    Multi-dimensional regime classification.
-
-    Trend regime (based on MA structure + returns):
-      • Bull:    price > MA_slow AND 60d return > 0
-      • Bear:    price < MA_slow AND 60d return < 0
-      • Neutral: everything else
-
-    Volatility regime (based on percentile rank of realized vol):
-      • Low vol:  vol_20d in bottom 25th percentile of 1-year window
-      • High vol: vol_20d in top 25th percentile
-      • Normal:   middle 50%
-
-    Returns a df with regime columns appended.
-    """
-    out = df.copy()
-
-    # Rolling 60-day return
-    out["ret_60d"] = out["Close"].pct_change(60)
-
-    # Trend regime
-    bull = (out["Close"] > out["ma_slow"]) & (out["ret_60d"] > 0)
-    bear = (out["Close"] < out["ma_slow"]) & (out["ret_60d"] < 0)
-    out["trend_regime"] = np.where(bull, "bull", np.where(bear, "bear", "neutral"))
-
-    # Volatility regime — expanding percentile rank
-    out["vol_pctile"] = out["volatility_20d"].rolling(252, min_periods=60).apply(
-        lambda x: sp_stats.percentileofscore(x, x.iloc[-1]) / 100, raw=False
-    )
-    out["vol_regime"] = np.where(
-        out["vol_pctile"] < 0.25, "low_vol",
-        np.where(out["vol_pctile"] > 0.75, "high_vol", "normal")
-    )
-
-    # Regime confidence — how clearly defined is the regime
-    # Use distance from MA as % + trend consistency
-    ma_dist = ((out["Close"] - out["ma_slow"]) / out["ma_slow"]).abs()
-    trend_consistency = out["returns"].rolling(20).apply(
-        lambda x: abs(np.mean(np.sign(x))), raw=True
-    )
-    out["regime_confidence"] = (ma_dist.clip(0, 0.1) / 0.1 * 0.5 + trend_consistency * 0.5).clip(0, 1)
-
-    return out
-
-
-# ══════════════════════════════════════════════════════════════════
-# SIGNAL GENERATION — ENHANCED
-# ══════════════════════════════════════════════════════════════════
-
-def generate_signals(
-    df: pd.DataFrame,
-    momentum_wt: float = 1.0,
-    mean_rev_wt: float = 1.0,
-    volume_wt: float = 1.0,
-    quality_filter: bool = True,
-    regime_aware: bool = True,
-) -> pd.DataFrame:
-    """
-    Multi-Factor Signal Generator v2
-    ─────────────────────────────────
-    Scores each bar on 3 base factors:
-      • Momentum:       Price > Fast MA AND Fast MA > Slow MA AND MACD > signal
-      • Mean Reversion: RSI < 35 AND BB %B < 0.2 (oversold + near lower band)
-      • Volume Breakout: Vol Z-score > 1.5 (institutional interest)
-
-    Additional filters:
-      • Quality gate:   Rolling Sharpe > 0 (don't buy into a losing trend)
-      • Regime scaling:  Scale signal confidence by regime (reduce in bear/high-vol)
-
-    Output: continuous composite score [0, max_weight_sum] and binary signal.
-    """
-    out = df.copy()
-
-    # ── Base factor scores (continuous, not binary where possible) ──
-
-    # Momentum — graded: partial credit for weaker momentum
-    strong_mom = (out["Close"] > out["ma_fast"]) & (out["ma_fast"] > out["ma_slow"]) & (out["MACD_hist"] > 0)
-    weak_mom = (out["Close"] > out["ma_fast"]) & (out["ma_fast"] > out["ma_slow"])
-    out["score_momentum"] = np.where(strong_mom, momentum_wt, np.where(weak_mom, momentum_wt * 0.5, 0.0))
-
-    # Mean Reversion — graded by RSI depth
-    rsi_score = np.where(out["RSI"] < 25, 1.0, np.where(out["RSI"] < 35, 0.6, 0.0))
-    bb_confirm = np.where(out["BB_pctB"] < 0.2, 1.0, 0.5)
-    out["score_mean_rev"] = rsi_score * bb_confirm * mean_rev_wt
-
-    # Volume — graded by z-score magnitude
-    vol_score = np.where(out["vol_z"] > 2.5, 1.0, np.where(out["vol_z"] > 1.5, 0.6, 0.0))
-    out["score_volume"] = vol_score * volume_wt
-
-    # ── Quality filter ──
-    if quality_filter:
-        quality_gate = np.where(out["rolling_sharpe"] > 0, 1.0, 0.5)
-    else:
-        quality_gate = 1.0
-
-    # ── Regime scaling ──
-    if regime_aware and "trend_regime" in out.columns:
-        regime_scale = np.where(
-            out["trend_regime"] == "bull", 1.0,
-            np.where(out["trend_regime"] == "neutral", 0.7, 0.3)
-        )
-        vol_scale = np.where(
-            out["vol_regime"] == "low_vol", 1.2,
-            np.where(out["vol_regime"] == "normal", 1.0, 0.6)
-        )
-    else:
-        regime_scale = 1.0
-        vol_scale = 1.0
-
-    # ── Composite score ──
-    raw_score = out["score_momentum"] + out["score_mean_rev"] + out["score_volume"]
-    out["composite_score"] = raw_score * quality_gate * regime_scale * vol_scale
-
-    # Threshold — need at least 1 full factor equivalent
-    threshold = max(momentum_wt, mean_rev_wt, volume_wt)
-    out["signal"] = np.where(out["composite_score"] >= threshold, 1, 0)
-
-    # Store the continuous score for cross-sectional ranking
-    out["signal_strength"] = out["composite_score"]
-
-    return out
-
-
-# ══════════════════════════════════════════════════════════════════
-# VECTORIZED MONTE CARLO
-# ══════════════════════════════════════════════════════════════════
-
-def monte_carlo_exit_vectorized(
-    returns: np.ndarray,
-    horizon: int = 5,
-    n_sims: int = 500,
-    exit_pct: float = 80,
-) -> float:
-    """
-    Vectorized bootstrap Monte Carlo for exit decisions.
-    ~50-100x faster than the loop-based version.
-    """
-    if len(returns) < 10:
-        return 1.0
-    sampled_indices = np.random.randint(0, len(returns), size=(n_sims, horizon))
-    sampled_returns = returns[sampled_indices]
-    terminal_wealth = np.exp(sampled_returns.sum(axis=1))
-    return np.percentile(terminal_wealth, exit_pct)
-
-
-def monte_carlo_cone(
-    returns: np.ndarray,
-    last_price: float,
-    horizon: int = 30,
-    n_sims: int = 1000,
-) -> Dict[str, np.ndarray]:
-    """Vectorized forward projection cone."""
-    sampled_indices = np.random.randint(0, len(returns), size=(n_sims, horizon))
-    sampled_returns = returns[sampled_indices]
-    cum_returns = np.cumsum(sampled_returns, axis=1)
-    paths = last_price * np.exp(cum_returns)
-
-    return {
-        "p5": np.percentile(paths, 5, axis=0),
-        "p10": np.percentile(paths, 10, axis=0),
-        "p25": np.percentile(paths, 25, axis=0),
-        "p50": np.percentile(paths, 50, axis=0),
-        "p75": np.percentile(paths, 75, axis=0),
-        "p90": np.percentile(paths, 90, axis=0),
-        "p95": np.percentile(paths, 95, axis=0),
-        "mean": np.mean(paths, axis=0),
-        "paths": paths[:50],  # store subset for fan chart
-    }
-
-
-# ══════════════════════════════════════════════════════════════════
-# POSITION SIZING — VOL-TARGETED
-# ══════════════════════════════════════════════════════════════════
-
-def compute_position_size(
-    capital: float,
-    price: float,
-    current_vol: float,
-    target_vol: float = 0.15,
-    max_position_pct: float = 1.0,
-    signal_strength: float = 1.0,
-) -> float:
-    """
-    Volatility-targeted position sizing.
-
-    Allocates capital such that the position's contribution to portfolio
-    volatility ≈ target_vol. Scales linearly with signal strength.
-
-    position_pct = (target_vol / realized_vol) * signal_strength
-    capped at max_position_pct of capital.
-    """
-    if current_vol <= 0 or price <= 0:
-        return 0.0
-
-    raw_pct = (target_vol / current_vol) * signal_strength
-    capped_pct = min(raw_pct, max_position_pct)
-
-    shares = (capital * capped_pct) / price
-    return max(shares, 0.0)
-
-
-# ══════════════════════════════════════════════════════════════════
-# EXECUTION COST MODEL
-# ══════════════════════════════════════════════════════════════════
-
-def estimate_execution_cost(
-    trade_value: float,
-    adv: float,
-    atr_pct: float,
-    base_slippage_bps: float = 5,
-    commission_bps: float = 10,
-) -> float:
-    """
-    Realistic execution cost model.
-
-    Components:
-    1. Fixed commission (brokerage)
-    2. Base slippage (bid-ask spread proxy)
-    3. Market impact: scales with trade_value/ADV and volatility
-       impact_bps = atr_pct * 100 * sqrt(trade_value / adv_value)
-       (simplified Almgren-Chriss square-root model)
-    """
-    commission = trade_value * commission_bps / 10000
-
-    slippage = trade_value * base_slippage_bps / 10000
-
-    # Market impact — sqrt model
-    if adv > 0:
-        participation_rate = trade_value / (adv * 100)  # rough price * volume
-        impact_bps = atr_pct * 100 * np.sqrt(min(participation_rate, 0.1))
-        impact = trade_value * impact_bps / 10000
-    else:
-        impact = 0.0
-
-    return commission + slippage + impact
-
-
-# ══════════════════════════════════════════════════════════════════
-# BACKTESTING ENGINE — ENHANCED
-# ══════════════════════════════════════════════════════════════════
-
-@dataclass
-class BacktestConfig:
-    initial_capital: float = 100000.0
-    target_vol: float = 0.15
-    max_position_pct: float = 1.0
-    exit_mc_threshold: float = 1.005
-    rsi_exit: float = 70
-    base_slippage_bps: float = 5
-    commission_bps: float = 10
-    use_vol_sizing: bool = True
-    mc_exit_horizon: int = 5
-    mc_exit_sims: int = 500
-    lookback: int = 60
-
-
-def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
-    """
-    Enhanced Event-Driven Backtesting Engine
-    ─────────────────────────────────────────
-    Improvements over v1:
-    • Vol-targeted position sizing
-    • Execution cost model with market impact
-    • Regime-aware exit thresholds
-    • Detailed trade analytics
-    """
-    capital = config.initial_capital
-    position = 0.0
-    entry_price = 0.0
-    entry_date = None
-    equity_curve = []
-    trades = []
-    signals_log = []
-    daily_positions = []  # for turnover calc
-    total_costs = 0.0
-
-    returns_arr = df["returns"].values
-    close_arr = df["Close"].values
-    rsi_arr = df["RSI"].values
-    signal_arr = df["signal"].values
-    vol_arr = df["volatility_20d"].values
-    atr_pct_arr = df["ATR_pct"].values
-    adv_arr = df["adv_20d"].values
-    signal_strength_arr = df["signal_strength"].values if "signal_strength" in df.columns else signal_arr.astype(float)
-    dates = df.index
-
-    # Regime-adjusted exit thresholds
-    has_regime = "trend_regime" in df.columns
-    if has_regime:
-        regime_arr = df["trend_regime"].values
-    else:
-        regime_arr = np.full(len(df), "neutral")
-
-    lookback = config.lookback
-
-    for i in range(lookback, len(df)):
-        sig = signal_arr[i]
-        price = close_arr[i]
-        rsi_val = rsi_arr[i]
-        current_vol = vol_arr[i]
-        regime = regime_arr[i]
-
-        # Regime-adjusted exit threshold
-        if regime == "bear":
-            exit_threshold = config.exit_mc_threshold * 1.01  # tighter exit in bear
-            rsi_exit = config.rsi_exit - 5
-        elif regime == "bull":
-            exit_threshold = config.exit_mc_threshold * 0.99  # looser in bull
-            rsi_exit = config.rsi_exit + 5
-        else:
-            exit_threshold = config.exit_mc_threshold
-            rsi_exit = config.rsi_exit
-
-        # ── ENTRY ──
-        if sig == 1 and position == 0:
-            if config.use_vol_sizing:
-                position = compute_position_size(
-                    capital, price, current_vol,
-                    config.target_vol, config.max_position_pct,
-                    signal_strength=min(signal_strength_arr[i] / 2.0, 1.0),
-                )
-            else:
-                position = capital / price
-
-            trade_value = position * price
-            cost = estimate_execution_cost(
-                trade_value, adv_arr[i], atr_pct_arr[i],
-                config.base_slippage_bps, config.commission_bps,
-            )
-            capital -= (trade_value + cost)
-            total_costs += cost
-            entry_price = price
-            entry_date = dates[i]
-
-            trades.append({
-                "date": dates[i], "type": "BUY", "price": price,
-                "shares": round(position, 2), "cost": round(cost, 2),
-                "regime": regime,
-            })
-            signals_log.append({"date": dates[i], "action": "BUY", "price": price})
-
-        # ── EXIT ──
-        elif position > 0:
-            hist_returns = returns_arr[max(0, i - lookback):i]
-            expected_move = monte_carlo_exit_vectorized(
-                hist_returns, config.mc_exit_horizon, config.mc_exit_sims,
-            )
-
-            if expected_move < exit_threshold or rsi_val > rsi_exit:
-                trade_value = position * price
-                cost = estimate_execution_cost(
-                    trade_value, adv_arr[i], atr_pct_arr[i],
-                    config.base_slippage_bps, config.commission_bps,
-                )
-                capital += (trade_value - cost)
-                total_costs += cost
-
-                pnl_pct = (price / entry_price - 1) * 100
-                hold_days = (dates[i] - entry_date).days if entry_date else 0
-
-                trades.append({
-                    "date": dates[i], "type": "SELL", "price": price,
-                    "shares": round(position, 2), "cost": round(cost, 2),
-                    "pnl_pct": round(pnl_pct, 2),
-                    "hold_days": hold_days,
-                    "regime": regime,
-                })
-                signals_log.append({"date": dates[i], "action": "SELL", "price": price})
-                position = 0.0
-                entry_price = 0.0
-                entry_date = None
-
-        equity = (position * price + capital) if position > 0 else capital
-        equity_curve.append(equity)
-        daily_positions.append(position * price if position > 0 else 0.0)
-
-    equity_series = pd.Series(equity_curve, index=dates[lookback:], name="Equity")
-
-    # Turnover calculation
-    position_series = pd.Series(daily_positions, index=dates[lookback:])
-    daily_turnover = position_series.diff().abs()
-    avg_turnover = daily_turnover.mean() / config.initial_capital if config.initial_capital > 0 else 0
-
-    return {
-        "equity": equity_series,
-        "trades": trades,
-        "signals": signals_log,
-        "final_capital": equity_curve[-1] if equity_curve else config.initial_capital,
-        "total_costs": total_costs,
-        "avg_daily_turnover": avg_turnover,
-    }
-
-
-# ══════════════════════════════════════════════════════════════════
-# WALK-FORWARD VALIDATION
-# ══════════════════════════════════════════════════════════════════
-
-def run_walk_forward(
-    df: pd.DataFrame,
-    config: BacktestConfig,
-    n_folds: int = 5,
-    train_pct: float = 0.7,
-    params_to_test: dict = None,
-) -> dict:
-    """
-    Walk-Forward Validation Engine
-    ──────────────────────────────
-    Splits data into n rolling windows. For each:
-    1. Train on first train_pct of the window
-    2. Test on remaining (1-train_pct) — NEVER SEEN during training
-    3. Aggregate OOS (out-of-sample) performance
-
-    This prevents overfitting from manual slider tuning.
-    """
-    n = len(df)
-    fold_size = n // n_folds
-    results = []
-    oos_equities = []
-
-    for fold in range(n_folds):
-        start_idx = fold * fold_size
-        end_idx = min(start_idx + fold_size + config.lookback, n)
-
-        if end_idx - start_idx < config.lookback + 60:
-            continue
-
-        fold_data = df.iloc[start_idx:end_idx].copy()
-        split_idx = int(len(fold_data) * train_pct)
-
-        train_data = fold_data.iloc[:split_idx]
-        test_data = fold_data.iloc[split_idx:]
-
-        if len(test_data) < config.lookback + 20:
-            continue
-
-        # Run backtest on TEST data only (OOS)
-        bt = run_backtest(test_data, config)
-
-        if len(bt["equity"]) < 5:
-            continue
-
-        returns = bt["equity"].pct_change().dropna()
-        if len(returns) < 5:
-            continue
-
-        sharpe = np.sqrt(252) * returns.mean() / returns.std() if returns.std() > 0 else 0
-        total_ret = bt["equity"].iloc[-1] / bt["equity"].iloc[0] - 1
-
-        dd = bt["equity"] / bt["equity"].cummax() - 1
-        max_dd = dd.min()
-
-        results.append({
-            "fold": fold + 1,
-            "train_start": train_data.index[0].strftime("%Y-%m-%d"),
-            "train_end": train_data.index[-1].strftime("%Y-%m-%d"),
-            "test_start": test_data.index[config.lookback if config.lookback < len(test_data) else 0].strftime("%Y-%m-%d"),
-            "test_end": test_data.index[-1].strftime("%Y-%m-%d"),
-            "oos_return": round(total_ret * 100, 2),
-            "oos_sharpe": round(sharpe, 2),
-            "oos_max_dd": round(max_dd * 100, 2),
-            "n_trades": len([t for t in bt["trades"] if t["type"] == "SELL"]),
-        })
-
-        oos_equities.append(bt["equity"])
-
-    # Aggregate OOS metrics
-    if results:
-        avg_sharpe = np.mean([r["oos_sharpe"] for r in results])
-        avg_return = np.mean([r["oos_return"] for r in results])
-        avg_dd = np.mean([r["oos_max_dd"] for r in results])
-        sharpe_std = np.std([r["oos_sharpe"] for r in results])
-        consistency = sum(1 for r in results if r["oos_sharpe"] > 0) / len(results)
-    else:
-        avg_sharpe = avg_return = avg_dd = sharpe_std = consistency = 0
-
-    return {
-        "folds": results,
-        "oos_equities": oos_equities,
-        "avg_oos_sharpe": round(avg_sharpe, 2),
-        "avg_oos_return": round(avg_return, 2),
-        "avg_oos_max_dd": round(avg_dd, 2),
-        "sharpe_stability": round(sharpe_std, 2),
-        "consistency": round(consistency * 100, 1),
-    }
-
-
-# ══════════════════════════════════════════════════════════════════
-# STATISTICAL SIGNIFICANCE TESTING
-# ══════════════════════════════════════════════════════════════════
-
-def bootstrap_sharpe_ci(
-    returns: pd.Series,
-    n_bootstrap: int = 2000,
-    confidence: float = 0.95,
-) -> dict:
-    """
-    Bootstrap confidence interval for Sharpe ratio.
-    Resamples daily returns with replacement, computes Sharpe
-    for each sample, returns percentile CI.
-    """
-    returns_arr = returns.values
-    n = len(returns_arr)
-    sharpe_samples = np.empty(n_bootstrap)
-
-    for i in range(n_bootstrap):
-        sample = np.random.choice(returns_arr, size=n, replace=True)
-        mu = sample.mean()
-        sigma = sample.std()
-        sharpe_samples[i] = np.sqrt(252) * mu / sigma if sigma > 0 else 0
-
-    alpha = (1 - confidence) / 2
-    ci_low = np.percentile(sharpe_samples, alpha * 100)
-    ci_high = np.percentile(sharpe_samples, (1 - alpha) * 100)
-
-    # p-value: proportion of bootstrap samples with Sharpe <= 0
-    p_value = np.mean(sharpe_samples <= 0)
-
-    return {
-        "sharpe_mean": round(np.mean(sharpe_samples), 3),
-        "sharpe_median": round(np.median(sharpe_samples), 3),
-        "ci_low": round(ci_low, 3),
-        "ci_high": round(ci_high, 3),
-        "p_value": round(p_value, 4),
-        "is_significant": p_value < 0.05,
-        "distribution": sharpe_samples,
-    }
-
-
-def permutation_test_alpha(
-    strategy_returns: pd.Series,
-    benchmark_returns: pd.Series,
-    n_perms: int = 2000,
-) -> dict:
-    """
-    Permutation test for strategy alpha.
-    Randomly shuffles strategy returns to create a null distribution
-    of alpha, then checks if observed alpha is statistically significant.
-    """
-    aligned = pd.concat([strategy_returns, benchmark_returns], axis=1, join="inner").dropna()
-    if len(aligned) < 30:
-        return {"p_value": 1.0, "is_significant": False, "observed_alpha": 0}
-
-    aligned.columns = ["strategy", "benchmark"]
-    observed_excess = (aligned["strategy"] - aligned["benchmark"]).mean() * 252
-
-    null_alphas = np.empty(n_perms)
-    excess = (aligned["strategy"] - aligned["benchmark"]).values
-
-    for i in range(n_perms):
-        # Randomly flip signs (equivalent to random assignment)
-        signs = np.random.choice([-1, 1], size=len(excess))
-        null_alphas[i] = (excess * signs).mean() * 252
-
-    p_value = np.mean(np.abs(null_alphas) >= abs(observed_excess))
-
-    return {
-        "observed_alpha": round(observed_excess * 100, 3),
-        "p_value": round(p_value, 4),
-        "is_significant": p_value < 0.05,
-        "null_distribution": null_alphas,
-    }
-
-
-# ══════════════════════════════════════════════════════════════════
-# CROSS-SECTIONAL PORTFOLIO CONSTRUCTION
-# ══════════════════════════════════════════════════════════════════
-
-def rank_universe_cross_sectional(
-    universe_data: Dict[str, pd.DataFrame],
-    top_n: int = 5,
-    ma_fast: int = 20,
-    ma_slow: int = 50,
-    weights: tuple = (1.0, 1.0, 1.0),
-) -> pd.DataFrame:
-    """
-    Cross-sectional ranking of the entire stock universe.
-    For each stock: compute features → score → rank.
-    Returns ranked DataFrame with signal strengths.
-    """
-    rankings = []
-
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat_df = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat_df) < 60:
-                continue
-            feat_df = detect_regime(feat_df)
-            sig_df = generate_signals(feat_df, weights[0], weights[1], weights[2])
-
-            latest = sig_df.iloc[-1]
-            recent_5d = sig_df.tail(5)
-
-            rankings.append({
-                "ticker": ticker,
-                "name": STOCK_UNIVERSE.get(ticker, ticker),
-                "price": round(float(latest["Close"]), 2),
-                "signal_strength": round(float(latest["signal_strength"]), 3),
-                "signal": int(latest["signal"]),
-                "RSI": round(float(latest["RSI"]), 1),
-                "volatility": round(float(latest["volatility_20d"]) * 100, 1),
-                "regime": str(latest["trend_regime"]),
-                "vol_regime": str(latest["vol_regime"]),
-                "ma_spread": round(float(latest["ma_spread"]), 2),
-                "rolling_sharpe": round(float(latest["rolling_sharpe"]), 2),
-                "5d_avg_signal": round(float(recent_5d["signal_strength"].mean()), 3),
-                "return_20d": round(float(raw_df["Close"].pct_change(20).iloc[-1]) * 100, 2),
-            })
-        except Exception:
-            continue
-
-    if not rankings:
-        return pd.DataFrame()
-
-    rank_df = pd.DataFrame(rankings)
-    rank_df = rank_df.sort_values("signal_strength", ascending=False).reset_index(drop=True)
-    rank_df["rank"] = range(1, len(rank_df) + 1)
-    return rank_df
-
-
-def construct_portfolio_weights(
-    rank_df: pd.DataFrame,
-    universe_data: Dict[str, pd.DataFrame],
-    method: str = "inverse_vol",
-    top_n: int = 5,
-) -> Dict[str, float]:
-    """
-    Portfolio construction from cross-sectional rankings.
-
-    Methods:
-    • equal_weight: 1/N allocation to top-N
-    • inverse_vol: Weight inversely proportional to realized vol
-    • signal_weighted: Weight proportional to signal strength
-    """
-    top = rank_df.head(top_n)
-    tickers = top["ticker"].tolist()
-
-    if method == "equal_weight":
-        w = {t: 1.0 / len(tickers) for t in tickers}
-
-    elif method == "inverse_vol":
-        vols = {}
-        for t in tickers:
-            if t in universe_data:
-                ret = universe_data[t]["Close"].pct_change().dropna()
-                vols[t] = ret.tail(60).std() * np.sqrt(252)
-        if not vols:
-            return {t: 1.0 / len(tickers) for t in tickers}
-        inv_vols = {t: 1.0 / v for t, v in vols.items() if v > 0}
-        total = sum(inv_vols.values())
-        w = {t: v / total for t, v in inv_vols.items()}
-
-    elif method == "signal_weighted":
-        strengths = dict(zip(top["ticker"], top["signal_strength"]))
-        total = sum(strengths.values())
-        if total > 0:
-            w = {t: s / total for t, s in strengths.items()}
-        else:
-            w = {t: 1.0 / len(tickers) for t in tickers}
-    else:
-        w = {t: 1.0 / len(tickers) for t in tickers}
-
-    return w
-
-
-# ══════════════════════════════════════════════════════════════════
-# PERFORMANCE ANALYTICS
-# ══════════════════════════════════════════════════════════════════
-
-def compute_metrics(
-    equity: pd.Series,
-    initial_capital: float = 100000.0,
-    benchmark_returns: pd.Series = None,
-) -> dict:
-    """Comprehensive performance analytics."""
-    returns = equity.pct_change().dropna()
-    if len(returns) < 2:
-        return {}
-
-    total_ret = equity.iloc[-1] / equity.iloc[0] - 1
-    n_years = len(returns) / 252
-    cagr = (1 + total_ret) ** (1 / max(n_years, 0.01)) - 1
-
-    sharpe = np.sqrt(252) * returns.mean() / returns.std() if returns.std() > 0 else 0
-
-    downside = returns[returns < 0]
-    sortino_denom = downside.std() if len(downside) > 0 else returns.std()
-    sortino = np.sqrt(252) * returns.mean() / sortino_denom if sortino_denom > 0 else 0
-
-    drawdown = equity / equity.cummax() - 1
-    max_dd = drawdown.min()
-
-    calmar = cagr / abs(max_dd) if abs(max_dd) > 0 else 0
-
-    win_rate = (returns > 0).sum() / len(returns) * 100
-
-    gross_profit = returns[returns > 0].sum()
-    gross_loss = abs(returns[returns < 0].sum())
-    profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf")
-
-    # Tail ratio (95th percentile gain / 5th percentile loss)
-    p95 = np.percentile(returns, 95)
-    p5 = abs(np.percentile(returns, 5))
-    tail_ratio = p95 / p5 if p5 > 0 else float("inf")
-
-    # Annualized volatility
-    ann_vol = returns.std() * np.sqrt(252)
-
-    metrics = {
-        "Total Return (%)": round(total_ret * 100, 2),
-        "CAGR (%)": round(cagr * 100, 2),
-        "Ann. Volatility (%)": round(ann_vol * 100, 2),
-        "Sharpe Ratio": round(sharpe, 2),
-        "Sortino Ratio": round(sortino, 2),
-        "Max Drawdown (%)": round(max_dd * 100, 2),
-        "Calmar Ratio": round(calmar, 2),
-        "Daily Win Rate (%)": round(win_rate, 1),
-        "Profit Factor": round(profit_factor, 2),
-        "Tail Ratio": round(tail_ratio, 2),
-    }
-
-    if benchmark_returns is not None:
-        aligned = pd.concat([returns, benchmark_returns], axis=1, join="inner").dropna()
-        if len(aligned) > 10:
-            aligned.columns = ["strategy", "benchmark"]
-            cov = np.cov(aligned["strategy"], aligned["benchmark"])
-            beta = cov[0, 1] / cov[1, 1] if cov[1, 1] > 0 else 0
-            alpha = (returns.mean() - beta * benchmark_returns.mean()) * 252
-
-            # Information ratio
-            active_returns = aligned["strategy"] - aligned["benchmark"]
-            tracking_error = active_returns.std() * np.sqrt(252)
-            info_ratio = (active_returns.mean() * 252) / tracking_error if tracking_error > 0 else 0
-
-            metrics["Beta"] = round(beta, 2)
-            metrics["Alpha (ann.)"] = round(alpha * 100, 2)
-            metrics["Information Ratio"] = round(info_ratio, 2)
-            metrics["Tracking Error (%)"] = round(tracking_error * 100, 2)
-
-    return metrics
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1361,98 +509,6 @@ def plot_walk_forward_results(wf_results):
 # INFORMATION COEFFICIENT (IC) ANALYSIS
 # ══════════════════════════════════════════════════════════════════
 
-def compute_rolling_ic(
-    universe_data: Dict[str, pd.DataFrame],
-    ma_fast: int = 20,
-    ma_slow: int = 50,
-    weights: tuple = (1.0, 1.0, 1.0),
-    forward_days: list = None,
-    rolling_window: int = 60,
-) -> dict:
-    """
-    Rolling cross-sectional Information Coefficient.
-
-    For each date:
-    1. Compute signal_strength for every stock in the universe
-    2. Compute forward N-day return for every stock
-    3. Spearman rank correlation between signal and forward return
-
-    IC > 0.05 with t-stat > 2 ≈ exploitable signal.
-    IC > 0.10 is exceptional for daily equity signals.
-    """
-    if forward_days is None:
-        forward_days = [5, 10, 20]
-
-    # Pre-compute features + signals for all stocks
-    processed = {}
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat) < 100:
-                continue
-            feat = detect_regime(feat)
-            sig = generate_signals(feat, weights[0], weights[1], weights[2])
-            processed[ticker] = sig
-        except Exception:
-            continue
-
-    if len(processed) < 5:
-        return {"error": "Not enough stocks with valid data"}
-
-    # Find common date range
-    all_indices = [df.index for df in processed.values()]
-    common_start = max(idx.min() for idx in all_indices)
-    common_end = min(idx.max() for idx in all_indices)
-
-    # Build date range for IC computation
-    ref_dates = processed[list(processed.keys())[0]].loc[common_start:common_end].index
-
-    results = {}
-    for fwd in forward_days:
-        ic_series = []
-        ic_dates = []
-
-        for i in range(rolling_window, len(ref_dates) - fwd):
-            date = ref_dates[i]
-
-            signals = []
-            fwd_returns = []
-
-            for ticker, df in processed.items():
-                if date in df.index:
-                    loc = df.index.get_loc(date)
-                    if loc + fwd < len(df):
-                        sig_val = df.iloc[loc]["signal_strength"]
-                        fwd_ret = np.log(df.iloc[loc + fwd]["Close"] / df.iloc[loc]["Close"])
-                        signals.append(sig_val)
-                        fwd_returns.append(fwd_ret)
-
-            if len(signals) >= 5:
-                # Spearman rank correlation
-                corr, p_val = sp_stats.spearmanr(signals, fwd_returns)
-                if not np.isnan(corr):
-                    ic_series.append(corr)
-                    ic_dates.append(date)
-
-        if ic_series:
-            ic_arr = np.array(ic_series)
-            avg_ic = np.mean(ic_arr)
-            ic_std = np.std(ic_arr)
-            t_stat = avg_ic / (ic_std / np.sqrt(len(ic_arr))) if ic_std > 0 else 0
-            hit_rate = np.mean(ic_arr > 0) * 100
-
-            results[f"{fwd}d"] = {
-                "ic_series": pd.Series(ic_arr, index=ic_dates),
-                "avg_ic": round(avg_ic, 4),
-                "ic_std": round(ic_std, 4),
-                "t_stat": round(t_stat, 2),
-                "hit_rate": round(hit_rate, 1),
-                "is_significant": abs(t_stat) > 2.0,
-                "n_observations": len(ic_arr),
-            }
-
-    return results
-
 
 def plot_rolling_ic(ic_results: dict) -> go.Figure:
     """Plot rolling IC for multiple forward horizons."""
@@ -1492,30 +548,6 @@ def plot_rolling_ic(ic_results: dict) -> go.Figure:
 # ══════════════════════════════════════════════════════════════════
 # FACTOR CORRELATION DIAGNOSTICS
 # ══════════════════════════════════════════════════════════════════
-
-def compute_factor_correlations(df: pd.DataFrame) -> dict:
-    """
-    Compute static and rolling correlations between factor scores.
-    Exposes whether your 'multi-factor' model is actually one bet.
-    """
-    factor_cols = ["score_momentum", "score_mean_rev", "score_volume"]
-    factors = df[factor_cols].copy()
-    factors.columns = ["Momentum", "Mean Rev.", "Volume"]
-
-    # Static correlation
-    static_corr = factors.corr(method="spearman")
-
-    # Rolling 60-day correlation (pairwise)
-    rolling_corrs = {}
-    pairs = [("Momentum", "Mean Rev."), ("Momentum", "Volume"), ("Mean Rev.", "Volume")]
-    for a, b in pairs:
-        rolling_corrs[f"{a} × {b}"] = factors[a].rolling(60, min_periods=30).corr(factors[b])
-
-    return {
-        "static": static_corr,
-        "rolling": rolling_corrs,
-        "factor_data": factors,
-    }
 
 
 def plot_factor_correlation_matrix(corr_matrix: pd.DataFrame) -> go.Figure:
@@ -1565,76 +597,6 @@ def plot_rolling_factor_correlations(rolling_corrs: dict) -> go.Figure:
 # COST SENSITIVITY ANALYSIS
 # ══════════════════════════════════════════════════════════════════
 
-def cost_sensitivity_analysis(
-    df: pd.DataFrame,
-    base_config: BacktestConfig,
-    cost_range_bps: list = None,
-) -> pd.DataFrame:
-    """
-    Run backtest at varying round-trip cost assumptions.
-    Returns Sharpe, return, and max DD for each cost level.
-    Identifies the breakeven cost where Sharpe → 0.
-    """
-    if cost_range_bps is None:
-        cost_range_bps = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
-
-    results = []
-    for total_cost in cost_range_bps:
-        config = BacktestConfig(
-            initial_capital=base_config.initial_capital,
-            target_vol=base_config.target_vol,
-            max_position_pct=base_config.max_position_pct,
-            exit_mc_threshold=base_config.exit_mc_threshold,
-            rsi_exit=base_config.rsi_exit,
-            base_slippage_bps=total_cost // 2,
-            commission_bps=total_cost - total_cost // 2,
-            use_vol_sizing=base_config.use_vol_sizing,
-            mc_exit_horizon=base_config.mc_exit_horizon,
-            mc_exit_sims=base_config.mc_exit_sims,
-            lookback=base_config.lookback,
-        )
-
-        bt = run_backtest(df, config)
-        equity = bt["equity"]
-        returns = equity.pct_change().dropna()
-
-        if len(returns) < 10:
-            continue
-
-        sharpe = np.sqrt(252) * returns.mean() / returns.std() if returns.std() > 0 else 0
-        total_ret = (equity.iloc[-1] / equity.iloc[0] - 1) * 100
-        dd = (equity / equity.cummax() - 1).min() * 100
-        n_trades = len([t for t in bt["trades"] if t["type"] == "SELL"])
-
-        results.append({
-            "cost_bps": total_cost,
-            "sharpe": round(sharpe, 3),
-            "total_return_pct": round(total_ret, 2),
-            "max_dd_pct": round(dd, 2),
-            "n_trades": n_trades,
-            "total_costs": round(bt["total_costs"], 0),
-        })
-
-    return pd.DataFrame(results)
-
-
-def find_breakeven_cost(sensitivity_df: pd.DataFrame) -> float:
-    """Find the cost level where Sharpe crosses zero (linear interpolation)."""
-    df = sensitivity_df.sort_values("cost_bps")
-    for i in range(len(df) - 1):
-        s1 = df.iloc[i]["sharpe"]
-        s2 = df.iloc[i + 1]["sharpe"]
-        c1 = df.iloc[i]["cost_bps"]
-        c2 = df.iloc[i + 1]["cost_bps"]
-        if s1 >= 0 and s2 < 0:
-            # Linear interpolation
-            breakeven = c1 + (0 - s1) * (c2 - c1) / (s2 - s1)
-            return round(breakeven, 1)
-    # If never crosses zero
-    if df["sharpe"].iloc[-1] > 0:
-        return float("inf")
-    return 0.0
-
 
 def plot_cost_sensitivity(sensitivity_df: pd.DataFrame, breakeven: float) -> go.Figure:
     """Plot Sharpe ratio as a function of transaction costs."""
@@ -1677,155 +639,6 @@ def plot_cost_sensitivity(sensitivity_df: pd.DataFrame, breakeven: float) -> go.
 # ══════════════════════════════════════════════════════════════════
 # CROSS-SECTIONAL LONG-SHORT BACKTEST
 # ══════════════════════════════════════════════════════════════════
-
-def run_long_short_backtest(
-    universe_data: Dict[str, pd.DataFrame],
-    ma_fast: int = 20,
-    ma_slow: int = 50,
-    weights: tuple = (1.0, 1.0, 1.0),
-    top_n: int = 5,
-    bottom_n: int = 5,
-    rebalance_freq: int = 20,
-    initial_capital: float = 100000.0,
-) -> dict:
-    """
-    Cross-Sectional Long-Short Backtest
-    ────────────────────────────────────
-    Each rebalance period:
-    1. Score all stocks in universe
-    2. Go long top_n (highest signal strength)
-    3. Go short bottom_n (lowest signal strength)
-    4. Equal-weight within each leg
-    5. Compute dollar-neutral L/S returns
-
-    This isolates signal quality from market direction.
-    """
-    # Pre-compute all signals
-    processed = {}
-    for ticker, raw_df in universe_data.items():
-        try:
-            feat = compute_features(raw_df, ma_fast, ma_slow)
-            if len(feat) < 100:
-                continue
-            feat = detect_regime(feat)
-            sig = generate_signals(feat, weights[0], weights[1], weights[2])
-            processed[ticker] = sig
-        except Exception:
-            continue
-
-    if len(processed) < top_n + bottom_n:
-        return {"error": "Not enough stocks"}
-
-    # Common date range
-    all_indices = [df.index for df in processed.values()]
-    common_start = max(idx.min() for idx in all_indices)
-    common_end = min(idx.max() for idx in all_indices)
-
-    ref_ticker = list(processed.keys())[0]
-    ref_dates = processed[ref_ticker].loc[common_start:common_end].index
-
-    if len(ref_dates) < rebalance_freq + 10:
-        return {"error": "Not enough common dates"}
-
-    # Run L/S backtest
-    ls_returns = []
-    long_returns = []
-    short_returns = []
-    ls_dates = []
-    rebalance_log = []
-
-    for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
-        rebal_date = ref_dates[i]
-
-        # Get signal strength on rebalance date
-        scores = {}
-        for ticker, df in processed.items():
-            if rebal_date in df.index:
-                scores[ticker] = float(df.loc[rebal_date, "signal_strength"])
-
-        if len(scores) < top_n + bottom_n:
-            continue
-
-        sorted_tickers = sorted(scores, key=scores.get, reverse=True)
-        longs = sorted_tickers[:top_n]
-        shorts = sorted_tickers[-bottom_n:]
-
-        rebalance_log.append({
-            "date": rebal_date.strftime("%Y-%m-%d"),
-            "longs": [t.replace(".NS", "") for t in longs],
-            "shorts": [t.replace(".NS", "") for t in shorts],
-            "long_avg_score": round(np.mean([scores[t] for t in longs]), 3),
-            "short_avg_score": round(np.mean([scores[t] for t in shorts]), 3),
-        })
-
-        # Compute returns over holding period
-        for j in range(i, min(i + rebalance_freq, len(ref_dates) - 1)):
-            date_today = ref_dates[j]
-            date_tomorrow = ref_dates[j + 1]
-
-            long_ret = []
-            short_ret = []
-
-            for t in longs:
-                df = processed[t]
-                if date_today in df.index and date_tomorrow in df.index:
-                    r = np.log(df.loc[date_tomorrow, "Close"] / df.loc[date_today, "Close"])
-                    long_ret.append(r)
-
-            for t in shorts:
-                df = processed[t]
-                if date_today in df.index and date_tomorrow in df.index:
-                    r = np.log(df.loc[date_tomorrow, "Close"] / df.loc[date_today, "Close"])
-                    short_ret.append(r)
-
-            if long_ret and short_ret:
-                avg_long = np.mean(long_ret)
-                avg_short = np.mean(short_ret)
-                ls_ret = avg_long - avg_short  # dollar neutral
-
-                ls_returns.append(ls_ret)
-                long_returns.append(avg_long)
-                short_returns.append(avg_short)
-                ls_dates.append(date_tomorrow)
-
-    if not ls_returns:
-        return {"error": "No valid trading periods"}
-
-    ls_series = pd.Series(ls_returns, index=ls_dates, name="L/S Returns")
-    long_series = pd.Series(long_returns, index=ls_dates, name="Long Returns")
-    short_series = pd.Series(short_returns, index=ls_dates, name="Short Returns")
-
-    # Build equity curves
-    ls_equity = initial_capital * np.exp(np.cumsum(ls_returns))
-    long_equity = initial_capital * np.exp(np.cumsum(long_returns))
-    short_equity = initial_capital * np.exp(np.cumsum([-r for r in short_returns]))
-
-    ls_equity_s = pd.Series(ls_equity, index=ls_dates)
-    long_equity_s = pd.Series(long_equity, index=ls_dates)
-
-    # Metrics
-    sharpe = np.sqrt(252) * ls_series.mean() / ls_series.std() if ls_series.std() > 0 else 0
-    total_ret = (ls_equity[-1] / initial_capital - 1) * 100
-    dd = pd.Series(ls_equity, index=ls_dates)
-    max_dd = (dd / dd.cummax() - 1).min() * 100
-
-    n_years = len(ls_returns) / 252
-    cagr = ((ls_equity[-1] / initial_capital) ** (1 / max(n_years, 0.01)) - 1) * 100
-
-    return {
-        "ls_equity": ls_equity_s,
-        "long_equity": long_equity_s,
-        "ls_returns": ls_series,
-        "long_returns": long_series,
-        "short_returns": short_series,
-        "rebalance_log": rebalance_log,
-        "sharpe": round(sharpe, 2),
-        "total_return": round(total_ret, 2),
-        "cagr": round(cagr, 2),
-        "max_dd": round(max_dd, 2),
-        "n_rebalances": len(rebalance_log),
-        "avg_daily_ls_return": round(ls_series.mean() * 10000, 2),  # in bps
-    }
 
 
 def plot_long_short_equity(ls_result: dict) -> go.Figure:
@@ -1897,6 +710,13 @@ def main():
                 format_func=lambda x: f"{STOCK_UNIVERSE[x]}  ({x.replace('.NS','')})",
                 label_visibility="collapsed",
             )
+            custom_ticker_raw = st.text_input(
+                "Or enter custom NSE symbol",
+                placeholder="e.g. HCLTECH or ZOMATO.NS",
+            )
+            custom_ticker = normalize_nse_ticker(custom_ticker_raw)
+            if custom_ticker:
+                selected_ticker = custom_ticker
         else:
             st.markdown("##### 📌 Portfolio Settings")
             top_n = st.slider("Top N Stocks", 3, 10, 5)
@@ -1997,7 +817,8 @@ def main():
                 use_vol_sizing=use_vol_sizing,
             )
 
-            with st.spinner(f"Fetching {STOCK_UNIVERSE[selected_ticker]} data..."):
+            ticker_label = STOCK_UNIVERSE.get(selected_ticker, selected_ticker)
+            with st.spinner(f"Fetching {ticker_label} data..."):
                 raw_df = fetch_data(selected_ticker, period)
 
             if raw_df.empty:
@@ -2010,11 +831,15 @@ def main():
                 signal_df = generate_signals(featured_df, wt_mom, wt_mr, wt_vol,
                     quality_filter=quality_filter, regime_aware=regime_aware)
 
+            if len(signal_df) <= config.lookback + 1:
+                st.warning("Not enough bars after feature warm-up for backtesting. Try a longer Data Period or smaller Slow MA.")
+                return
+
             with st.spinner("Running backtest with vol-targeted sizing..."):
                 bt_result = run_backtest(signal_df, config)
 
             with st.spinner("Computing benchmark..."):
-                bench_equity = raw_df["Close"].iloc[-len(bt_result["equity"]):].copy()
+                bench_equity = raw_df.loc[bt_result["equity"].index, "Close"].copy()
                 bench_equity = bench_equity / bench_equity.iloc[0] * initial_capital
                 bench_returns = bench_equity.pct_change().dropna()
 
@@ -2147,8 +972,9 @@ def main():
             ])
 
             with tabs[0]:
+                ticker_title = STOCK_UNIVERSE.get(ticker, ticker)
                 fig = plot_candlestick_with_signals(signal_df, bt["signals"],
-                    title=f"{STOCK_UNIVERSE[ticker]} — Price Action")
+                    title=f"{ticker_title} — Price Action")
                 st.plotly_chart(fig, use_container_width=True)
 
             with tabs[1]:
@@ -2499,6 +1325,7 @@ def main():
             with st.spinner(f"Ranking {len(universe_data)} stocks cross-sectionally..."):
                 rank_df = rank_universe_cross_sectional(
                     universe_data, top_n, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
+                    quality_filter=quality_filter, regime_aware=regime_aware,
                 )
 
             if rank_df.empty:
@@ -2514,6 +1341,7 @@ def main():
                 with st.spinner("Computing rolling Information Coefficient across universe..."):
                     ic_results = compute_rolling_ic(
                         universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
+                        quality_filter=quality_filter, regime_aware=regime_aware,
                     )
 
             # Long-Short Backtest
@@ -2523,6 +1351,7 @@ def main():
                     ls_result = run_long_short_backtest(
                         universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                         top_n, bottom_n, rebal_freq, initial_capital,
+                        quality_filter=quality_filter, regime_aware=regime_aware,
                     )
 
             st.session_state["results_v2"] = {
@@ -2534,6 +1363,7 @@ def main():
                 "port_method": port_method,
                 "ic_results": ic_results,
                 "ls_result": ls_result,
+                "initial_capital": initial_capital,
             }
 
         if "results_v2" in st.session_state and st.session_state["results_v2"].get("mode") == "cross_sectional":
@@ -2541,6 +1371,7 @@ def main():
             rank_df = res["rank_df"]
             weights = res["weights"]
             top_n_val = res["top_n"]
+            alloc_capital = res.get("initial_capital", initial_capital)
 
             st.markdown('<div class="section-title">📊 Cross-Sectional Universe Ranking</div>', unsafe_allow_html=True)
 
@@ -2569,7 +1400,7 @@ def main():
                 weight_df = pd.DataFrame([
                     {"Stock": STOCK_UNIVERSE.get(t, t), "Ticker": t.replace(".NS", ""),
                      "Weight (%)": round(w * 100, 1),
-                     "Allocation (₹)": round(w * initial_capital, 0)}
+                     "Allocation (₹)": round(w * alloc_capital, 0)}
                     for t, w in weights.items()
                 ])
                 weight_df = weight_df.sort_values("Weight (%)", ascending=False)

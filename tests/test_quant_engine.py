@@ -1,0 +1,228 @@
+"""Unit tests for quant_engine core calculations, edge cases, and backtesting."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from quant_engine import (
+    STOCK_UNIVERSE,
+    BacktestConfig,
+    bootstrap_sharpe_ci,
+    compute_factor_correlations,
+    compute_features,
+    compute_metrics,
+    compute_position_size,
+    compute_rolling_ic,
+    construct_portfolio_weights,
+    cost_sensitivity_analysis,
+    detect_regime,
+    estimate_execution_cost,
+    find_breakeven_cost,
+    generate_signals,
+    monte_carlo_cone,
+    monte_carlo_exit_vectorized,
+    normalize_nse_ticker,
+    permutation_test_alpha,
+    rank_universe_cross_sectional,
+    run_backtest,
+    run_long_short_backtest,
+    run_walk_forward,
+)
+
+
+def make_synthetic_ohlcv(
+    n_days: int = 320,
+    drift: float = 0.0005,
+    vol: float = 0.015,
+    start_price: float = 1000.0,
+    seed: int = 123,
+) -> pd.DataFrame:
+    """Create deterministic synthetic daily OHLCV market data."""
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2023-01-02", periods=n_days)
+    log_rets = rng.normal(loc=drift, scale=vol, size=n_days)
+    close = start_price * np.exp(np.cumsum(log_rets))
+    open_p = close * np.exp(rng.normal(0.0, 0.003, size=n_days))
+    high = np.maximum(open_p, close) * (1.0 + rng.uniform(0.001, 0.012, size=n_days))
+    low = np.minimum(open_p, close) * (1.0 - rng.uniform(0.001, 0.012, size=n_days))
+    volume = rng.integers(500_000, 3_000_000, size=n_days).astype(float)
+
+    # Inject a couple of high-volume spikes so volume factor triggers in tests
+    volume[120] *= 5.0
+    volume[220] *= 6.0
+
+    return pd.DataFrame(
+        {"Open": open_p, "High": high, "Low": low, "Close": close, "Volume": volume},
+        index=dates,
+    )
+
+
+def test_normalize_nse_ticker():
+    assert normalize_nse_ticker("  hcltech ") == "HCLTECH.NS"
+    assert normalize_nse_ticker("tcs.ns") == "TCS.NS"
+    assert normalize_nse_ticker("INFY.BO") == "INFY.BO"
+    assert normalize_nse_ticker("   ") == ""
+
+
+def test_feature_engineering_and_regime_detection():
+    raw = make_synthetic_ohlcv(n_days=320)
+    feats = compute_features(raw, ma_fast=20, ma_slow=50)
+
+    expected_cols = {
+        "returns", "ma_fast", "ma_slow", "ma_spread", "RSI",
+        "volatility_20d", "volatility_60d", "vol_regime_ratio",
+        "vol_z", "MACD", "MACD_signal", "MACD_hist",
+        "BB_upper", "BB_lower", "BB_width", "BB_pctB",
+        "ATR", "ATR_pct", "rolling_sharpe", "return_skew", "adv_20d",
+    }
+    assert expected_cols.issubset(set(feats.columns))
+    assert not feats.isna().any().any()
+
+    reg = detect_regime(feats)
+    assert set(reg["trend_regime"].unique()).issubset({"bull", "bear", "neutral"})
+    assert set(reg["vol_regime"].unique()).issubset({"low_vol", "normal", "high_vol"})
+    conf = reg["regime_confidence"].dropna()
+    assert len(conf) > 0
+    assert (conf >= 0.0).all()
+    assert (conf <= 1.0).all()
+
+
+def test_generate_signals_respects_weights_and_gates():
+    raw = make_synthetic_ohlcv(n_days=320, drift=0.0012)
+    feats = detect_regime(compute_features(raw))
+
+    sig_default = generate_signals(feats, 1.0, 1.0, 1.0, quality_filter=True, regime_aware=True)
+    sig_zero = generate_signals(feats, 0.0, 0.0, 0.0, quality_filter=True, regime_aware=True)
+
+    assert set(sig_default["signal"].unique()).issubset({0, 1})
+    assert (sig_zero["composite_score"] == 0.0).all()
+    assert (sig_zero["signal"] == 0).all()
+
+
+def test_execution_cost_uses_actual_price_for_adv_value():
+    # Higher share price -> larger ADV rupee value -> lower participation -> lower impact
+    low_price_cost = estimate_execution_cost(
+        trade_value=100_000.0, adv=1_000_000.0, atr_pct=2.0,
+        base_slippage_bps=5, commission_bps=10, price=10.0,
+    )
+    high_price_cost = estimate_execution_cost(
+        trade_value=100_000.0, adv=1_000_000.0, atr_pct=2.0,
+        base_slippage_bps=5, commission_bps=10, price=2000.0,
+    )
+    assert low_price_cost > high_price_cost
+    assert estimate_execution_cost(0.0, 1_000_000.0, 2.0, price=100.0) == 0.0
+
+
+def test_position_sizing_bounds():
+    shares = compute_position_size(
+        capital=100_000.0, price=500.0, current_vol=0.20,
+        target_vol=0.15, max_position_pct=0.8, signal_strength=1.0,
+    )
+    # 0.15 / 0.20 = 0.75 <= 0.80 -> 75,000 / 500 = 150 shares
+    assert shares == pytest.approx(150.0)
+
+    capped = compute_position_size(
+        capital=100_000.0, price=500.0, current_vol=0.05,
+        target_vol=0.15, max_position_pct=0.5, signal_strength=1.0,
+    )
+    assert capped == pytest.approx(100.0)
+    assert compute_position_size(100_000.0, 500.0, 0.0) == 0.0
+
+
+def test_backtest_is_deterministic_and_keeps_non_negative_equity():
+    raw = make_synthetic_ohlcv(n_days=350, drift=0.001)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, use_vol_sizing=False, random_seed=42)
+
+    bt1 = run_backtest(df, cfg)
+    bt2 = run_backtest(df, cfg)
+
+    pd.testing.assert_series_equal(bt1["equity"], bt2["equity"])
+    assert bt1["trades"] == bt2["trades"]
+    assert (bt1["equity"] > 0).all()
+
+
+def test_monte_carlo_functions_deterministic_with_seed():
+    rets = np.linspace(-0.02, 0.025, 60)
+    e1 = monte_carlo_exit_vectorized(rets, horizon=5, n_sims=200, seed=7)
+    e2 = monte_carlo_exit_vectorized(rets, horizon=5, n_sims=200, seed=7)
+    assert e1 == e2
+
+    c1 = monte_carlo_cone(rets, last_price=1000.0, horizon=20, n_sims=200, seed=7)
+    c2 = monte_carlo_cone(rets, last_price=1000.0, horizon=20, n_sims=200, seed=7)
+    np.testing.assert_array_equal(c1["p50"], c2["p50"])
+    assert np.all(c1["p5"] <= c1["p50"])
+    assert np.all(c1["p50"] <= c1["p95"])
+
+
+def test_metrics_aligned_alpha_and_significance_tests():
+    dates = pd.bdate_range("2024-01-01", periods=100)
+    strat_eq = pd.Series(100_000.0 * np.exp(np.linspace(0.0, 0.25, 100)), index=dates)
+    # Benchmark spans a longer range; alpha should align on common dates cleanly
+    bench_dates = pd.bdate_range("2023-06-01", periods=250)
+    bench_rets = pd.Series(0.0005, index=bench_dates)
+
+    metrics = compute_metrics(strat_eq, initial_capital=100_000.0, benchmark_returns=bench_rets)
+    assert "Sharpe Ratio" in metrics
+    assert "Alpha (ann.)" in metrics
+    assert "Beta" in metrics
+
+    strat_rets = strat_eq.pct_change().dropna()
+    boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=300, seed=42)
+    assert boot["ci_low"] <= boot["sharpe_median"] <= boot["ci_high"]
+
+    perm = permutation_test_alpha(strat_rets, bench_rets, n_perms=300, seed=42)
+    assert 0.0 <= perm["p_value"] <= 1.0
+
+
+def test_cost_sensitivity_and_breakeven_edge_cases():
+    assert find_breakeven_cost(pd.DataFrame()) == 0.0
+
+    raw = make_synthetic_ohlcv(n_days=320, drift=0.001)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, mc_exit_sims=100, random_seed=42)
+    sens = cost_sensitivity_analysis(df, cfg, cost_range_bps=[0, 25, 100])
+    assert len(sens) == 3
+    be = find_breakeven_cost(sens)
+    assert be >= 0.0
+
+
+def test_walk_forward_and_factor_correlations():
+    raw = make_synthetic_ohlcv(n_days=800, drift=0.0008)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, lookback=40, mc_exit_sims=100, random_seed=42)
+
+    wf = run_walk_forward(df, cfg, n_folds=3)
+    assert "folds" in wf
+    assert len(wf["folds"]) >= 1
+
+    corr = compute_factor_correlations(df)
+    assert corr["static"].shape == (3, 3)
+    assert len(corr["rolling"]) == 3
+
+
+def test_cross_sectional_pipeline():
+    tickers = list(STOCK_UNIVERSE.keys())[:8]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=100 + idx)
+        for idx, t in enumerate(tickers)
+    }
+
+    rank_df = rank_universe_cross_sectional(
+        universe, top_n=3, ma_fast=20, ma_slow=50,
+        weights=(1.0, 1.0, 1.0), quality_filter=True, regime_aware=True,
+    )
+    assert len(rank_df) == len(tickers)
+    assert rank_df["rank"].tolist() == list(range(1, len(tickers) + 1))
+
+    for method in ("equal_weight", "inverse_vol", "signal_weighted"):
+        weights = construct_portfolio_weights(rank_df, universe, method=method, top_n=3)
+        assert len(weights) == 3
+        assert sum(weights.values()) == pytest.approx(1.0)
+
+    ic = compute_rolling_ic(universe, forward_days=[5, 10], rolling_window=20)
+    assert "5d" in ic and "10d" in ic
+
+    ls = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=20)
+    assert "ls_equity" in ls
+    assert ls["n_rebalances"] >= 1

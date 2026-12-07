@@ -8,6 +8,8 @@ build/
 dist/
 *.egg-info/
 .eggs/
+.pytest_cache/
+.coverage
 
 # Virtual environments
 .venv/
