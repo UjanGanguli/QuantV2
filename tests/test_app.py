@@ -103,6 +103,20 @@ def test_plotly_chart_builders_return_figures():
     assert isinstance(app.plot_ls_monthly_returns(ls["ls_returns"]), go.Figure)
 
 
+def test_fetch_multi_partial_columns_falls_back_cleanly():
+    app.fetch_multi.clear()
+    app.fetch_data.clear()
+    partial_df = make_synthetic_ohlcv(n_days=150, seed=3)[["Open", "Close"]]
+    full_tcs = make_synthetic_ohlcv(n_days=150, seed=4)
+    full_infy = make_synthetic_ohlcv(n_days=150, seed=5)
+    batch_df = pd.concat({"TCS.NS": partial_df, "INFY.NS": full_infy}, axis=1)
+
+    with patch.object(app.yf, "download", side_effect=[batch_df, full_tcs]):
+        res = app.fetch_multi(["TCS.NS", "INFY.NS"], period="1y")
+        assert set(res.keys()) == {"TCS.NS", "INFY.NS"}
+        assert list(res["TCS.NS"].columns) == ["Open", "High", "Low", "Close", "Volume"]
+
+
 def test_streamlit_app_smoke_renders_without_exception():
     app_path = Path(__file__).resolve().parent.parent / "app.py"
     at = AppTest.from_file(str(app_path))
@@ -111,10 +125,65 @@ def test_streamlit_app_smoke_renders_without_exception():
     assert len(at.sidebar) > 0
 
 
+def test_streamlit_app_single_stock_run_mocked():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    single_df = make_synthetic_ohlcv(n_days=300, drift=0.001, seed=101)
+
+    def fake_download(ticker, **kwargs):
+        return single_df.copy()
+
+    app.fetch_data.clear()
+    with patch("yfinance.download", side_effect=fake_download):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+        at.sidebar.button[0].click().run(timeout=30)
+        assert not at.exception
+        assert not at.error
+        assert at.session_state["results_v2"]["mode"] == "single"
+        assert "VaR (95%) (%)" in at.session_state["results_v2"]["metrics"]
+
+
+def test_streamlit_app_cross_sectional_run_mocked():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    cache = {}
+
+    def fake_download(tickers, **kwargs):
+        if isinstance(tickers, list):
+            frames = {}
+            for idx, sym in enumerate(tickers):
+                if sym not in cache:
+                    cache[sym] = make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 4), seed=400 + idx)
+                frames[sym] = cache[sym]
+            return pd.concat(frames, axis=1)
+        if tickers not in cache:
+            cache[tickers] = make_synthetic_ohlcv(n_days=260, drift=0.0004, seed=999)
+        return cache[tickers].copy()
+
+    app.fetch_data.clear()
+    app.fetch_multi.clear()
+    with patch("yfinance.download", side_effect=fake_download):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+        at.sidebar.radio[0].set_value("Cross-Sectional").run(timeout=20)
+        at.sidebar.button[0].click().run(timeout=45)
+        assert not at.exception
+        assert not at.error
+        res = at.session_state["results_v2"]
+        assert res["mode"] == "cross_sectional"
+        assert len(res["port_bt"]["rebalance_log"]) >= 1
+        assert "avg_exposure_pct" in res["port_bt"]
+
+
 def test_no_emojis_or_pictographs_in_repo_files():
     repo_root = Path(__file__).resolve().parent.parent
-    for fname in ("app.py", "quant_engine.py", "README.md", "SECURITY.md"):
-        text = (repo_root / fname).read_text(encoding="utf-8")
+    scan_exts = {".py", ".md", ".yml", ".yaml", ".json", ".toml", ".txt", ".cfg"}
+    skip_dirs = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
+    for path in repo_root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in scan_exts:
+            continue
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        text = path.read_text(encoding="utf-8")
         bad = [
             (ch, hex(ord(ch)))
             for ch in text
@@ -126,5 +195,6 @@ def test_no_emojis_or_pictographs_in_repo_files():
                 or 0x2460 <= ord(ch) <= 0x2470
             )
         ]
-        assert not bad, f"Unexpected emoji/pictograph characters in {fname}: {bad}"
+        rel = path.relative_to(repo_root)
+        assert not bad, f"Unexpected emoji/pictograph characters in {rel}: {bad}"
 
