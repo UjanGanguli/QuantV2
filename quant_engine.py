@@ -977,12 +977,13 @@ def preprocess_universe(
     quality_filter: bool = True,
     regime_aware: bool = True,
     min_bars: int = 60,
+    use_wilder_rsi: bool = True,
 ) -> Dict[str, pd.DataFrame]:
     """Compute features, regimes, and signals once for all valid stocks in a universe."""
     processed: Dict[str, pd.DataFrame] = {}
     for ticker, raw_df in universe_data.items():
         try:
-            feat_df = compute_features(raw_df, ma_fast, ma_slow)
+            feat_df = compute_features(raw_df, ma_fast, ma_slow, use_wilder_rsi=use_wilder_rsi)
             if len(feat_df) < min_bars:
                 continue
             feat_df = detect_regime(feat_df)
@@ -1011,6 +1012,7 @@ def rank_universe_cross_sectional(
     regime_aware: bool = True,
     standardize_cross_sectional: bool = True,
     preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
+    use_wilder_rsi: bool = True,
 ) -> pd.DataFrame:
     """
     Rank all stocks in the universe by multi-factor signal strength and optional
@@ -1022,6 +1024,7 @@ def rank_universe_cross_sectional(
         else preprocess_universe(
             universe_data, ma_fast, ma_slow, weights,
             quality_filter=quality_filter, regime_aware=regime_aware, min_bars=60,
+            use_wilder_rsi=use_wilder_rsi,
         )
     )
 
@@ -1343,6 +1346,7 @@ def compute_rolling_ic(
     quality_filter: bool = True,
     regime_aware: bool = True,
     preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
+    use_wilder_rsi: bool = True,
 ) -> dict:
     """Compute rolling cross-sectional Spearman rank Information Coefficient using aligned matrices."""
     if forward_days is None:
@@ -1354,6 +1358,7 @@ def compute_rolling_ic(
         else preprocess_universe(
             universe_data, ma_fast, ma_slow, weights,
             quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+            use_wilder_rsi=use_wilder_rsi,
         )
     )
 
@@ -1529,6 +1534,7 @@ def run_long_short_backtest(
     short_borrow_bps_pa: float = 100.0,
     rank_buffer: int = 0,
     preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
+    use_wilder_rsi: bool = True,
 ) -> dict:
     """
     Dollar-neutral cross-sectional long-short portfolio backtest with turnover
@@ -1540,6 +1546,7 @@ def run_long_short_backtest(
         else preprocess_universe(
             universe_data, ma_fast, ma_slow, weights,
             quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+            use_wilder_rsi=use_wilder_rsi,
         )
     )
 
@@ -1694,6 +1701,7 @@ def run_portfolio_backtest(
     risk_free_rate: float = 0.0,
     max_sector_weight: Optional[float] = None,
     preprocessed_universe: Optional[Dict[str, pd.DataFrame]] = None,
+    use_wilder_rsi: bool = True,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1705,6 +1713,7 @@ def run_portfolio_backtest(
         else preprocess_universe(
             universe_data, ma_fast, ma_slow, weights,
             quality_filter=quality_filter, regime_aware=regime_aware, min_bars=100,
+            use_wilder_rsi=use_wilder_rsi,
         )
     )
 
