@@ -197,6 +197,14 @@ def test_walk_forward_and_factor_correlations():
     wf = run_walk_forward(df, cfg, n_folds=3)
     assert "folds" in wf
     assert len(wf["folds"]) >= 1
+    assert "best_mc_thresh" in wf["folds"][0]
+    assert "best_rsi_exit" in wf["folds"][0]
+
+    # Shorter 1.5y series should still produce walk-forward folds cleanly
+    short_raw = make_synthetic_ohlcv(n_days=350, drift=0.0008)
+    short_df = generate_signals(detect_regime(compute_features(short_raw)))
+    short_wf = run_walk_forward(short_df, cfg, n_folds=3)
+    assert len(short_wf["folds"]) >= 1
 
     corr = compute_factor_correlations(df)
     assert corr["static"].shape == (3, 3)
@@ -213,9 +221,12 @@ def test_cross_sectional_pipeline():
     rank_df = rank_universe_cross_sectional(
         universe, top_n=3, ma_fast=20, ma_slow=50,
         weights=(1.0, 1.0, 1.0), quality_filter=True, regime_aware=True,
+        standardize_cross_sectional=True,
     )
     assert len(rank_df) == len(tickers)
     assert rank_df["rank"].tolist() == list(range(1, len(tickers) + 1))
+    assert "cs_score" in rank_df.columns
+    assert rank_df["signal_strength"].nunique() > 1
 
     for method in ("equal_weight", "inverse_vol", "signal_weighted"):
         weights = construct_portfolio_weights(rank_df, universe, method=method, top_n=3)

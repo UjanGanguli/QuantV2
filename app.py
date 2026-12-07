@@ -18,6 +18,7 @@ from typing import Dict
 import warnings
 
 from quant_engine import (
+    BENCHMARK_TICKER,
     STOCK_UNIVERSE,
     BacktestConfig,
     RegimeState,
@@ -261,9 +262,9 @@ st.markdown("""
 # ══════════════════════════════════════════════════════════════════
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_data(ticker: str, period: str = "5y") -> pd.DataFrame:
-    """Download OHLCV data from Yahoo Finance."""
-    df = yf.download(ticker, period=period, interval="1d", progress=False)
+def fetch_data(ticker: str, period: str = "5y", auto_adjust: bool = True) -> pd.DataFrame:
+    """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
+    df = yf.download(ticker, period=period, interval="1d", auto_adjust=auto_adjust, progress=False)
     if df.empty:
         return pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
@@ -717,6 +718,10 @@ def main():
             custom_ticker = normalize_nse_ticker(custom_ticker_raw)
             if custom_ticker:
                 selected_ticker = custom_ticker
+            benchmark_choice = st.selectbox(
+                "Benchmark",
+                options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
+            )
         else:
             st.markdown("##### 📌 Portfolio Settings")
             top_n = st.slider("Top N Stocks", 3, 10, 5)
@@ -839,8 +844,16 @@ def main():
                 bt_result = run_backtest(signal_df, config)
 
             with st.spinner("Computing benchmark..."):
-                bench_equity = raw_df.loc[bt_result["equity"].index, "Close"].copy()
-                bench_equity = bench_equity / bench_equity.iloc[0] * initial_capital
+                bench_series = None
+                if benchmark_choice == "Nifty 50 (^NSEI)":
+                    nifty_df = fetch_data(BENCHMARK_TICKER, period)
+                    if not nifty_df.empty:
+                        common_idx = bt_result["equity"].index.intersection(nifty_df.index)
+                        if len(common_idx) > 10:
+                            bench_series = nifty_df.loc[common_idx, "Close"].copy()
+                if bench_series is None:
+                    bench_series = raw_df.loc[bt_result["equity"].index, "Close"].copy()
+                bench_equity = bench_series / bench_series.iloc[0] * initial_capital
                 bench_returns = bench_equity.pct_change().dropna()
 
             metrics = compute_metrics(bt_result["equity"], initial_capital, bench_returns)

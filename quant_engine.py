@@ -18,6 +18,8 @@ from scipy import stats as sp_stats
 # STOCK UNIVERSE
 # ------------------------------------------------------------------
 
+BENCHMARK_TICKER = "^NSEI"
+
 STOCK_UNIVERSE: Dict[str, str] = {
     "RELIANCE.NS": "Reliance Industries",
     "TCS.NS": "Tata Consultancy Services",
@@ -653,6 +655,13 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 # WALK-FORWARD VALIDATION
 # ------------------------------------------------------------------
 
+def _score_sharpe(equity: pd.Series) -> float:
+    returns = equity.pct_change().dropna()
+    if len(returns) < 5 or returns.std() <= 0:
+        return -999.0
+    return float(np.sqrt(252) * returns.mean() / returns.std())
+
+
 def run_walk_forward(
     df: pd.DataFrame,
     config: BacktestConfig,
@@ -660,17 +669,29 @@ def run_walk_forward(
     train_pct: float = 0.7,
     params_to_test: Optional[dict] = None,
 ) -> dict:
-    """Split data into rolling folds and evaluate out-of-sample test slices."""
+    """
+    Split data into rolling folds, optimize strategy exit/risk parameters on
+    each training slice, and evaluate the selected parameters out-of-sample.
+    """
     n = len(df)
-    fold_size = n // n_folds
+    fold_size = n // max(n_folds, 1)
     results = []
     oos_equities = []
+
+    if params_to_test is None:
+        params_to_test = {
+            "exit_mc_threshold": [1.00, 1.005, 1.01],
+            "rsi_exit": [65, 70, 75],
+        }
+
+    mc_candidates = params_to_test.get("exit_mc_threshold", [config.exit_mc_threshold])
+    rsi_candidates = params_to_test.get("rsi_exit", [config.rsi_exit])
 
     for fold in range(n_folds):
         start_idx = fold * fold_size
         end_idx = min(start_idx + fold_size + config.lookback, n)
 
-        if end_idx - start_idx < config.lookback + 60:
+        if end_idx - start_idx < 50:
             continue
 
         fold_data = df.iloc[start_idx:end_idx].copy()
@@ -679,10 +700,86 @@ def run_walk_forward(
         train_data = fold_data.iloc[:split_idx]
         test_data = fold_data.iloc[split_idx:]
 
-        if len(test_data) < config.lookback + 20:
+        if len(test_data) < 25:
             continue
 
-        bt = run_backtest(test_data, config)
+        train_lookback = min(config.lookback, max(15, len(train_data) // 3))
+        test_lookback = min(config.lookback, max(15, len(test_data) // 3))
+
+        best_cfg = BacktestConfig(
+            initial_capital=config.initial_capital,
+            target_vol=config.target_vol,
+            max_position_pct=config.max_position_pct,
+            exit_mc_threshold=config.exit_mc_threshold,
+            rsi_exit=config.rsi_exit,
+            base_slippage_bps=config.base_slippage_bps,
+            commission_bps=config.commission_bps,
+            use_vol_sizing=config.use_vol_sizing,
+            mc_exit_horizon=config.mc_exit_horizon,
+            mc_exit_sims=min(config.mc_exit_sims, 150),
+            lookback=train_lookback,
+            random_seed=config.random_seed,
+            execution_timing=config.execution_timing,
+            include_nse_charges=config.include_nse_charges,
+            atr_stop_mult=config.atr_stop_mult,
+            trailing_stop_pct=config.trailing_stop_pct,
+            max_hold_days=config.max_hold_days,
+        )
+
+        best_train_score = -1e9
+        best_mc = config.exit_mc_threshold
+        best_rsi = config.rsi_exit
+
+        if len(train_data) >= train_lookback + 15:
+            for mc_th in mc_candidates:
+                for rsi_th in rsi_candidates:
+                    cand_cfg = BacktestConfig(
+                        initial_capital=best_cfg.initial_capital,
+                        target_vol=best_cfg.target_vol,
+                        max_position_pct=best_cfg.max_position_pct,
+                        exit_mc_threshold=mc_th,
+                        rsi_exit=rsi_th,
+                        base_slippage_bps=best_cfg.base_slippage_bps,
+                        commission_bps=best_cfg.commission_bps,
+                        use_vol_sizing=best_cfg.use_vol_sizing,
+                        mc_exit_horizon=best_cfg.mc_exit_horizon,
+                        mc_exit_sims=best_cfg.mc_exit_sims,
+                        lookback=train_lookback,
+                        random_seed=best_cfg.random_seed,
+                        execution_timing=best_cfg.execution_timing,
+                        include_nse_charges=best_cfg.include_nse_charges,
+                        atr_stop_mult=best_cfg.atr_stop_mult,
+                        trailing_stop_pct=best_cfg.trailing_stop_pct,
+                        max_hold_days=best_cfg.max_hold_days,
+                    )
+                    train_bt = run_backtest(train_data, cand_cfg)
+                    score = _score_sharpe(train_bt["equity"])
+                    if score > best_train_score:
+                        best_train_score = score
+                        best_mc = mc_th
+                        best_rsi = rsi_th
+
+        oos_cfg = BacktestConfig(
+            initial_capital=config.initial_capital,
+            target_vol=config.target_vol,
+            max_position_pct=config.max_position_pct,
+            exit_mc_threshold=best_mc,
+            rsi_exit=best_rsi,
+            base_slippage_bps=config.base_slippage_bps,
+            commission_bps=config.commission_bps,
+            use_vol_sizing=config.use_vol_sizing,
+            mc_exit_horizon=config.mc_exit_horizon,
+            mc_exit_sims=config.mc_exit_sims,
+            lookback=test_lookback,
+            random_seed=config.random_seed,
+            execution_timing=config.execution_timing,
+            include_nse_charges=config.include_nse_charges,
+            atr_stop_mult=config.atr_stop_mult,
+            trailing_stop_pct=config.trailing_stop_pct,
+            max_hold_days=config.max_hold_days,
+        )
+
+        bt = run_backtest(test_data, oos_cfg)
 
         if len(bt["equity"]) < 5:
             continue
@@ -701,8 +798,10 @@ def run_walk_forward(
             "fold": fold + 1,
             "train_start": train_data.index[0].strftime("%Y-%m-%d"),
             "train_end": train_data.index[-1].strftime("%Y-%m-%d"),
-            "test_start": test_data.index[config.lookback if config.lookback < len(test_data) else 0].strftime("%Y-%m-%d"),
+            "test_start": test_data.index[test_lookback if test_lookback < len(test_data) else 0].strftime("%Y-%m-%d"),
             "test_end": test_data.index[-1].strftime("%Y-%m-%d"),
+            "best_mc_thresh": best_mc,
+            "best_rsi_exit": best_rsi,
             "oos_return": round(float(total_ret * 100), 2),
             "oos_sharpe": round(float(sharpe), 2),
             "oos_max_dd": round(float(max_dd * 100), 2),
@@ -810,8 +909,12 @@ def rank_universe_cross_sectional(
     weights: tuple = (1.0, 1.0, 1.0),
     quality_filter: bool = True,
     regime_aware: bool = True,
+    standardize_cross_sectional: bool = True,
 ) -> pd.DataFrame:
-    """Rank all stocks in the universe by latest multi-factor signal strength."""
+    """
+    Rank all stocks in the universe by multi-factor signal strength and optional
+    cross-sectional percentile/z-score standardization to break zero-score ties.
+    """
     rankings = []
 
     for ticker, raw_df in universe_data.items():
@@ -843,6 +946,7 @@ def rank_universe_cross_sectional(
                 "regime": str(latest["trend_regime"]),
                 "vol_regime": str(latest["vol_regime"]),
                 "ma_spread": round(float(latest["ma_spread"]), 2),
+                "vol_z": round(float(latest["vol_z"]), 2),
                 "rolling_sharpe": round(float(latest["rolling_sharpe"]), 2),
                 "5d_avg_signal": round(float(recent_5d["signal_strength"].mean()), 3),
                 "return_20d": round(float(raw_df["Close"].pct_change(20).iloc[-1]) * 100, 2),
@@ -854,7 +958,24 @@ def rank_universe_cross_sectional(
         return pd.DataFrame()
 
     rank_df = pd.DataFrame(rankings)
-    rank_df = rank_df.sort_values("signal_strength", ascending=False).reset_index(drop=True)
+
+    if standardize_cross_sectional and len(rank_df) > 1:
+        mom_pct = rank_df["ma_spread"].rank(pct=True)
+        mr_pct = (-rank_df["RSI"]).rank(pct=True)
+        vol_pct = rank_df["vol_z"].rank(pct=True)
+        w_sum = max(sum(weights), 1e-6)
+        cs_score = (
+            weights[0] * mom_pct + weights[1] * mr_pct + weights[2] * vol_pct
+        ) / w_sum
+        rank_df["cs_score"] = cs_score.round(3)
+        # Blend discrete rule score with continuous cross-sectional rank to avoid ties
+        rank_df["signal_strength"] = (rank_df["signal_strength"] + cs_score).round(3)
+    else:
+        rank_df["cs_score"] = rank_df["signal_strength"]
+
+    rank_df = rank_df.sort_values(
+        ["signal_strength", "cs_score"], ascending=[False, False]
+    ).reset_index(drop=True)
     rank_df["rank"] = range(1, len(rank_df) + 1)
     return rank_df
 
