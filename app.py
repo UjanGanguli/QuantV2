@@ -15,7 +15,13 @@ from typing import Optional
 
 import streamlit as st
 
-from data_layer import fetch_data, fetch_multi
+from data_layer import (
+    NEWS_CATEGORIES,
+    fetch_category_news,
+    fetch_data,
+    fetch_multi,
+    fetch_ticker_news,
+)
 from quant_engine import (
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
@@ -23,6 +29,7 @@ from quant_engine import (
 )
 from views import (
     handle_cross_sectional_mode,
+    handle_market_news_mode,
     handle_single_stock_mode,
 )
 
@@ -260,7 +267,7 @@ def sync_preset_to_session_state(preset: dict) -> None:
     if not isinstance(preset, dict):
         return
 
-    if preset.get("mode") in ("Single Stock", "Cross-Sectional"):
+    if preset.get("mode") in ("Single Stock", "Cross-Sectional", "Market News"):
         st.session_state["w_mode"] = preset["mode"]
     if "selected_ticker" in preset:
         t = str(preset["selected_ticker"])
@@ -450,6 +457,15 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
     return out
 
 
+def _render_disclaimer() -> None:
+    st.markdown("---")
+    st.caption(
+        "**Disclaimer:** This is a research & educational tool — not financial advice. "
+        "Past backtest performance does not guarantee future results. Walk-forward validation "
+        "and significance tests reduce but do not eliminate overfitting risk. Always do your own due diligence."
+    )
+
+
 # ══════════════════════════════════════════════════════════════════
 # MAIN APP
 # ══════════════════════════════════════════════════════════════════
@@ -465,9 +481,37 @@ def main():
         st.markdown('<div class="sub-header">production-grade strategy lab</div>', unsafe_allow_html=True)
         st.markdown("---")
 
-        mode = st.radio("Mode", ["Single Stock", "Cross-Sectional"], horizontal=True, key="w_mode")
+        mode = st.radio("Mode", ["Single Stock", "Cross-Sectional", "Market News"], horizontal=True, key="w_mode")
 
-        if mode == "Single Stock":
+        news_category = "All Categories"
+        news_tickers_raw = ""
+        news_keyword = ""
+        news_limit = 20
+        run_btn = False
+
+        if mode == "Market News":
+            st.markdown("##### News Feed Settings")
+            news_category = st.selectbox(
+                "Category",
+                options=["All Categories"] + list(NEWS_CATEGORIES.keys()),
+                key="w_news_category",
+            )
+            news_tickers_raw = st.text_input(
+                "Filter by Tickers (optional)",
+                placeholder="e.g. RELIANCE, TCS.NS, ^NSEI",
+                key="w_news_tickers",
+            )
+            news_keyword = st.text_input(
+                "Keyword Filter (optional)",
+                placeholder="e.g. RBI, Nifty, earnings",
+                key="w_news_keyword",
+            )
+            news_limit = st.slider("Max Headlines", 5, 40, 20, 5, key="w_news_limit")
+            if st.button("Refresh News Feed", use_container_width=True):
+                fetch_ticker_news.clear()
+                fetch_category_news.clear()
+                st.success("News cache cleared. Showing latest headlines.")
+        elif mode == "Single Stock":
             st.markdown("##### Select Stock")
             selected_ticker = st.selectbox(
                 "Ticker", options=list(STOCK_UNIVERSE.keys()),
@@ -543,180 +587,193 @@ def main():
             selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
             benchmark_choice = st.session_state.get("w_benchmark_choice", "Buy & Hold (Stock)")
 
-        st.markdown("##### Data Period")
-        use_custom_dates = st.toggle("Custom Date Range", value=False, key="w_use_custom_dates")
-        if use_custom_dates:
-            default_end = date.today()
-            default_start = default_end - timedelta(days=365 * 3)
-            dcol1, dcol2 = st.columns(2)
-            with dcol1:
-                start_dt = st.date_input("Start Date", value=default_start, key="w_start_date")
-            with dcol2:
-                end_dt = st.date_input("End Date", value=default_end, key="w_end_date")
-            start_date_str = start_dt.isoformat()
-            end_date_str = end_dt.isoformat()
-            period = st.session_state.get("w_period", "5y")
-            if start_dt >= end_dt:
-                st.warning("Start Date must be earlier than End Date.")
-        else:
-            start_date_str = None
-            end_date_str = None
-            period = st.select_slider(
-                "Period", options=["1y", "2y", "5y"], value="5y",
-                label_visibility="collapsed", key="w_period",
-            )
+        if mode != "Market News":
+            st.markdown("##### Data Period")
+            use_custom_dates = st.toggle("Custom Date Range", value=False, key="w_use_custom_dates")
+            if use_custom_dates:
+                default_end = date.today()
+                default_start = default_end - timedelta(days=365 * 3)
+                dcol1, dcol2 = st.columns(2)
+                with dcol1:
+                    start_dt = st.date_input("Start Date", value=default_start, key="w_start_date")
+                with dcol2:
+                    end_dt = st.date_input("End Date", value=default_end, key="w_end_date")
+                start_date_str = start_dt.isoformat()
+                end_date_str = end_dt.isoformat()
+                period = st.session_state.get("w_period", "5y")
+                if start_dt >= end_dt:
+                    st.warning("Start Date must be earlier than End Date.")
+            else:
+                start_date_str = None
+                end_date_str = None
+                period = st.select_slider(
+                    "Period", options=["1y", "2y", "5y"], value="5y",
+                    label_visibility="collapsed", key="w_period",
+                )
 
-        st.markdown("---")
-        st.markdown("##### Strategy Parameters")
+            st.markdown("---")
+            st.markdown("##### Strategy Parameters")
 
-        col_a, col_b = st.columns(2)
-        with col_a:
-            ma_fast = st.number_input("Fast MA", min_value=5, max_value=50, value=20, step=5, key="w_ma_fast")
-        with col_b:
-            ma_slow = st.number_input("Slow MA", min_value=20, max_value=200, value=50, step=10, key="w_ma_slow")
+            col_a, col_b = st.columns(2)
+            with col_a:
+                ma_fast = st.number_input("Fast MA", min_value=5, max_value=50, value=20, step=5, key="w_ma_fast")
+            with col_b:
+                ma_slow = st.number_input("Slow MA", min_value=20, max_value=200, value=50, step=10, key="w_ma_slow")
 
-        st.markdown("###### Factor Weights")
-        wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom")
-        wt_mr = st.slider("Mean Reversion", 0.0, 2.0, 1.0, 0.1, key="w_wt_mr")
-        wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol")
+            st.markdown("###### Factor Weights")
+            wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom")
+            wt_mr = st.slider("Mean Reversion", 0.0, 2.0, 1.0, 0.1, key="w_wt_mr")
+            wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol")
 
-        st.markdown("---")
-        st.markdown("##### Risk Management")
-        use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
-        if use_vol_sizing:
-            target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
-            max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
-        else:
-            target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
-            max_position = 1.0
+            st.markdown("---")
+            st.markdown("##### Risk Management")
+            use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
+            if use_vol_sizing:
+                target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
+                max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
+            else:
+                target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
+                max_position = 1.0
 
-        regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
-        quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
+            regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
+            quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
 
-        st.markdown("---")
-        st.markdown("##### Execution & Costs")
-        initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
-        slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
-        commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
-        execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
-        include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
-        integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
-        risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
+            st.markdown("---")
+            st.markdown("##### Execution & Costs")
+            initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
+            slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
+            commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
+            execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
+            include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
+            integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
+            risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
 
-        with st.expander("Advanced Engine & Stop Settings"):
-            use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True, key="w_use_wilder_rsi")
-            check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True, key="w_check_intraday_stops")
-            atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult")
-            trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1, key="w_trailing_stop_pct") / 100.0
-            min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1, key="w_min_hold_days")
-            max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5, key="w_max_hold_days")
-            exit_mc_threshold = st.number_input("MC Exit Threshold", min_value=0.90, max_value=1.10, value=1.005, step=0.005, format="%.3f", key="w_exit_mc_threshold")
-            rsi_exit = st.number_input("RSI Exit Level", min_value=50, max_value=95, value=70, step=5, key="w_rsi_exit")
-            mc_exit_horizon = st.number_input("MC Exit Horizon (days)", min_value=1, max_value=30, value=5, step=1, key="w_mc_exit_horizon")
-            mc_exit_sims = st.number_input("MC Exit Simulations", min_value=100, max_value=2000, value=500, step=100, key="w_mc_exit_sims")
-            lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10, key="w_lookback")
-            random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1, key="w_random_seed")
+            with st.expander("Advanced Engine & Stop Settings"):
+                use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True, key="w_use_wilder_rsi")
+                check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True, key="w_check_intraday_stops")
+                atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult")
+                trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1, key="w_trailing_stop_pct") / 100.0
+                min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1, key="w_min_hold_days")
+                max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5, key="w_max_hold_days")
+                exit_mc_threshold = st.number_input("MC Exit Threshold", min_value=0.90, max_value=1.10, value=1.005, step=0.005, format="%.3f", key="w_exit_mc_threshold")
+                rsi_exit = st.number_input("RSI Exit Level", min_value=50, max_value=95, value=70, step=5, key="w_rsi_exit")
+                mc_exit_horizon = st.number_input("MC Exit Horizon (days)", min_value=1, max_value=30, value=5, step=1, key="w_mc_exit_horizon")
+                mc_exit_sims = st.number_input("MC Exit Simulations", min_value=100, max_value=2000, value=500, step=100, key="w_mc_exit_sims")
+                lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10, key="w_lookback")
+                random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1, key="w_random_seed")
 
-        st.markdown("---")
-        st.markdown("##### Validation")
-        run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
-        if run_wf:
-            wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
-        else:
-            wf_folds = int(st.session_state.get("w_wf_folds", 5))
+            st.markdown("---")
+            st.markdown("##### Validation")
+            run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
+            if run_wf:
+                wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
+            else:
+                wf_folds = int(st.session_state.get("w_wf_folds", 5))
 
-        run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
+            run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
 
-        st.markdown("---")
-        with st.expander("Strategy Preset (JSON)"):
-            uploaded_preset = st.file_uploader("Load Preset JSON", type=["json"], key="preset_upload")
-            if uploaded_preset is not None:
-                raw_bytes = uploaded_preset.getvalue()
-                upload_sig = f"{uploaded_preset.name}:{hashlib.sha256(raw_bytes).hexdigest()}"
-                if st.session_state.get("_last_uploaded_preset_sig") != upload_sig:
-                    try:
-                        loaded_cfg = json.loads(raw_bytes.decode("utf-8"))
-                        if not isinstance(loaded_cfg, dict):
-                            raise ValueError("Preset JSON must be an object.")
-                        st.session_state["_last_uploaded_preset_sig"] = upload_sig
-                        st.session_state["loaded_preset_v2"] = loaded_cfg
-                        st.session_state["_pending_preset_v2"] = loaded_cfg
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Invalid preset JSON: {exc}")
-            elif st.session_state.get("loaded_preset_v2"):
-                st.caption("Preset JSON loaded and synced to sidebar controls.")
+            st.markdown("---")
+            with st.expander("Strategy Preset (JSON)"):
+                uploaded_preset = st.file_uploader("Load Preset JSON", type=["json"], key="preset_upload")
+                if uploaded_preset is not None:
+                    raw_bytes = uploaded_preset.getvalue()
+                    upload_sig = f"{uploaded_preset.name}:{hashlib.sha256(raw_bytes).hexdigest()}"
+                    if st.session_state.get("_last_uploaded_preset_sig") != upload_sig:
+                        try:
+                            loaded_cfg = json.loads(raw_bytes.decode("utf-8"))
+                            if not isinstance(loaded_cfg, dict):
+                                raise ValueError("Preset JSON must be an object.")
+                            st.session_state["_last_uploaded_preset_sig"] = upload_sig
+                            st.session_state["loaded_preset_v2"] = loaded_cfg
+                            st.session_state["_pending_preset_v2"] = loaded_cfg
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Invalid preset JSON: {exc}")
+                elif st.session_state.get("loaded_preset_v2"):
+                    st.caption("Preset JSON loaded and synced to sidebar controls.")
 
-            preset_payload = {
-                "mode": mode,
-                "selected_ticker": selected_ticker,
-                "benchmark_choice": benchmark_choice,
-                "universe_preset": universe_preset,
-                "cs_universe_tickers": cs_universe_tickers,
-                "top_n": int(top_n),
-                "port_method": port_method,
-                "max_sector_pct": float(max_sector_pct),
-                "rank_buffer": int(rank_buffer),
-                "run_long_short": bool(run_long_short),
-                "bottom_n": int(bottom_n),
-                "rebal_freq": int(rebal_freq),
-                "run_ic": bool(run_ic),
-                "cs_regime_scale": bool(cs_regime_scale),
-                "period": period,
-                "use_custom_dates": bool(use_custom_dates),
-                "start_date": start_date_str,
-                "end_date": end_date_str,
-                "ma_fast": int(ma_fast),
-                "ma_slow": int(ma_slow),
-                "wt_mom": float(wt_mom),
-                "wt_mr": float(wt_mr),
-                "wt_vol": float(wt_vol),
-                "use_vol_sizing": bool(use_vol_sizing),
-                "target_vol": float(target_vol),
-                "max_position": float(max_position),
-                "regime_aware": bool(regime_aware),
-                "quality_filter": bool(quality_filter),
-                "initial_capital": float(initial_capital),
-                "slippage": int(slippage),
-                "commission": int(commission),
-                "execution_timing": execution_timing,
-                "include_nse_charges": bool(include_nse_charges),
-                "integer_shares": bool(integer_shares),
-                "risk_free_rate": float(risk_free_rate),
-                "use_wilder_rsi": bool(use_wilder_rsi),
-                "check_intraday_stops": bool(check_intraday_stops),
-                "atr_stop_mult": float(atr_stop_mult_val),
-                "trailing_stop_pct": float(trailing_stop_val),
-                "min_hold_days": int(min_hold_days),
-                "max_hold_days": int(max_hold_days_val),
-                "exit_mc_threshold": float(exit_mc_threshold),
-                "rsi_exit": int(rsi_exit),
-                "mc_exit_horizon": int(mc_exit_horizon),
-                "mc_exit_sims": int(mc_exit_sims),
-                "lookback": int(lookback),
-                "random_seed": int(random_seed),
-                "run_wf": bool(run_wf),
-                "wf_folds": int(wf_folds),
-                "run_sig_test": bool(run_sig_test),
-            }
-            st.download_button(
-                "Export Preset JSON",
-                data=json.dumps(preset_payload, indent=2).encode("utf-8"),
-                file_name="quantengine_preset.json",
-                mime="application/json",
-                use_container_width=True,
-            )
+                preset_payload = {
+                    "mode": mode,
+                    "selected_ticker": selected_ticker,
+                    "benchmark_choice": benchmark_choice,
+                    "universe_preset": universe_preset,
+                    "cs_universe_tickers": cs_universe_tickers,
+                    "top_n": int(top_n),
+                    "port_method": port_method,
+                    "max_sector_pct": float(max_sector_pct),
+                    "rank_buffer": int(rank_buffer),
+                    "run_long_short": bool(run_long_short),
+                    "bottom_n": int(bottom_n),
+                    "rebal_freq": int(rebal_freq),
+                    "run_ic": bool(run_ic),
+                    "cs_regime_scale": bool(cs_regime_scale),
+                    "period": period,
+                    "use_custom_dates": bool(use_custom_dates),
+                    "start_date": start_date_str,
+                    "end_date": end_date_str,
+                    "ma_fast": int(ma_fast),
+                    "ma_slow": int(ma_slow),
+                    "wt_mom": float(wt_mom),
+                    "wt_mr": float(wt_mr),
+                    "wt_vol": float(wt_vol),
+                    "use_vol_sizing": bool(use_vol_sizing),
+                    "target_vol": float(target_vol),
+                    "max_position": float(max_position),
+                    "regime_aware": bool(regime_aware),
+                    "quality_filter": bool(quality_filter),
+                    "initial_capital": float(initial_capital),
+                    "slippage": int(slippage),
+                    "commission": int(commission),
+                    "execution_timing": execution_timing,
+                    "include_nse_charges": bool(include_nse_charges),
+                    "integer_shares": bool(integer_shares),
+                    "risk_free_rate": float(risk_free_rate),
+                    "use_wilder_rsi": bool(use_wilder_rsi),
+                    "check_intraday_stops": bool(check_intraday_stops),
+                    "atr_stop_mult": float(atr_stop_mult_val),
+                    "trailing_stop_pct": float(trailing_stop_val),
+                    "min_hold_days": int(min_hold_days),
+                    "max_hold_days": int(max_hold_days_val),
+                    "exit_mc_threshold": float(exit_mc_threshold),
+                    "rsi_exit": int(rsi_exit),
+                    "mc_exit_horizon": int(mc_exit_horizon),
+                    "mc_exit_sims": int(mc_exit_sims),
+                    "lookback": int(lookback),
+                    "random_seed": int(random_seed),
+                    "run_wf": bool(run_wf),
+                    "wf_folds": int(wf_folds),
+                    "run_sig_test": bool(run_sig_test),
+                }
+                st.download_button(
+                    "Export Preset JSON",
+                    data=json.dumps(preset_payload, indent=2).encode("utf-8"),
+                    file_name="quantengine_preset.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
 
-        st.markdown("---")
-        run_btn = st.button("Run Strategy", use_container_width=True, type="primary")
-        if st.button("Refresh Market Data", use_container_width=True):
-            fetch_data.clear()
-            fetch_multi.clear()
-            st.success("Market data cache cleared. Run strategy to fetch fresh prices.")
+            st.markdown("---")
+            run_btn = st.button("Run Strategy", use_container_width=True, type="primary")
+            if st.button("Refresh Market Data", use_container_width=True):
+                fetch_data.clear()
+                fetch_multi.clear()
+                fetch_ticker_news.clear()
+                fetch_category_news.clear()
+                st.success("Market data cache cleared. Run strategy to fetch fresh prices.")
 
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
     st.markdown('<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
+
+    if mode == "Market News":
+        handle_market_news_mode(
+            category=news_category,
+            custom_tickers_raw=news_tickers_raw,
+            keyword_query=news_keyword,
+            max_articles=news_limit,
+        )
+        _render_disclaimer()
+        return
 
     if not run_btn and "results_v2" not in st.session_state:
         st.markdown("###")
@@ -810,13 +867,7 @@ def main():
         ):
             return
 
-    # ── DISCLAIMER ──
-    st.markdown("---")
-    st.caption(
-        "**Disclaimer:** This is a research & educational tool — not financial advice. "
-        "Past backtest performance does not guarantee future results. Walk-forward validation "
-        "and significance tests reduce but do not eliminate overfitting risk. Always do your own due diligence."
-    )
+    _render_disclaimer()
 
 
 if __name__ == "__main__":

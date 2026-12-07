@@ -229,6 +229,69 @@ def test_preset_round_trip_and_guards_and_cache_refresh():
     assert any("cache cleared" in s.value.lower() for s in at.success)
 
 
+def test_news_normalization_and_category_dedup():
+    data_layer.fetch_ticker_news.clear()
+    data_layer.fetch_category_news.clear()
+
+    nested_item = {
+        "id": "n1",
+        "content": {
+            "title": "Nifty 50 hits fresh record on banking inflows",
+            "summary": "Broad-based rally led by private banks.",
+            "pubDate": "2026-12-01T14:35:00Z",
+            "provider": {"displayName": "Reuters"},
+            "clickThroughUrl": {"url": "https://finance.yahoo.com/news/nifty-record.html"},
+        },
+    }
+    legacy_unsafe_item = {
+        "title": "RBI holds policy rate steady",
+        "publisher": "Economic Times",
+        "link": "javascript:alert(1)",
+        "providerPublishTime": 1796200000,
+    }
+    dup_item = dict(nested_item)
+
+    fake_ticker = MagicMock()
+    fake_ticker.news = [nested_item, legacy_unsafe_item, dup_item]
+
+    with patch.object(data_layer.yf, "Ticker", return_value=fake_ticker):
+        articles = data_layer.fetch_category_news("Banking & Financials", limit=10)
+        assert len(articles) == 2
+        assert articles[0]["title"] == "RBI holds policy rate steady"
+        assert articles[0]["link"] == ""
+        assert articles[1]["link"] == "https://finance.yahoo.com/news/nifty-record.html"
+        assert articles[1]["publisher"] == "Reuters"
+
+
+def test_market_news_mode_renders_with_mocked_yfinance():
+    data_layer.fetch_ticker_news.clear()
+    data_layer.fetch_category_news.clear()
+
+    sample_news = [
+        {
+            "id": "m1",
+            "content": {
+                "title": "IT exporters gain on strong US cloud budgets",
+                "summary": "Large-cap IT shares advance in Mumbai trading.",
+                "pubDate": "2026-12-05T10:00:00Z",
+                "provider": {"displayName": "Bloomberg"},
+                "canonicalUrl": {"url": "https://finance.yahoo.com/news/it-exporters.html"},
+            },
+        }
+    ]
+    fake_ticker = MagicMock()
+    fake_ticker.news = sample_news
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    with patch("yfinance.Ticker", return_value=fake_ticker):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+        at.sidebar.radio[0].set_value("Market News").run(timeout=20)
+        assert not at.exception
+        assert not at.error
+        assert any("IT exporters gain" in m.value for m in at.markdown)
+
+
 def test_no_emojis_or_pictographs_in_repo_files():
     repo_root = Path(__file__).resolve().parent.parent
     scan_exts = {".py", ".md", ".yml", ".yaml", ".json", ".toml", ".txt", ".cfg"}
