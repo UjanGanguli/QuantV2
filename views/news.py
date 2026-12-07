@@ -72,14 +72,36 @@ def render_news_cards(
     )
 
 
+def _on_news_pills_change() -> None:
+    chosen = st.session_state.get("w_news_category_pills")
+    if chosen:
+        st.session_state["w_news_category"] = chosen
+
+
 def handle_market_news_mode(
-    category: str = "All Categories",
+    category: str = "India Equities & Indices",
     custom_tickers_raw: str = "",
     keyword_query: str = "",
     max_articles: int = 20,
 ) -> None:
     """Render the dedicated Stock Market & Category News section."""
     st.markdown('<div class="section-title">Stock Market & Category News</div>', unsafe_allow_html=True)
+
+    cat_options = ["India Equities & Indices", "All Categories"] + [
+        k for k in NEWS_CATEGORIES.keys() if k != "India Equities & Indices"
+    ]
+    if "w_news_category_pills" not in st.session_state or st.session_state["w_news_category_pills"] != category:
+        st.session_state["w_news_category_pills"] = category if category in cat_options else cat_options[0]
+
+    selected_pill = st.radio(
+        "Category Quick Switch",
+        options=cat_options,
+        horizontal=True,
+        key="w_news_category_pills",
+        on_change=_on_news_pills_change,
+        label_visibility="collapsed",
+    )
+    category = selected_pill
 
     if category == "All Categories":
         desc = "Consolidated headlines across Indian indices, sectors, global macro benchmarks, commodities, and FX."

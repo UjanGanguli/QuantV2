@@ -151,7 +151,22 @@ def handle_cross_sectional_mode(
                     use_wilder_rsi=use_wilder_rsi,
                 )
 
-        st.session_state["results_v2"] = {
+        run_context = {
+            "cs_universe_tickers": list(cs_universe_tickers),
+            "top_n": int(top_n),
+            "port_method": port_method,
+            "period": period,
+            "start_date": start_date_str,
+            "end_date": end_date_str,
+            "ma_fast": int(ma_fast),
+            "ma_slow": int(ma_slow),
+            "cost_bps": int(slippage) + int(commission),
+            "use_wilder_rsi": bool(use_wilder_rsi),
+            "cs_regime_scale": bool(cs_regime_scale),
+            "rank_buffer": int(rank_buffer),
+        }
+
+        res_payload = {
             "rank_df": rank_df,
             "weights": weights,
             "universe_data": universe_data,
@@ -166,11 +181,18 @@ def handle_cross_sectional_mode(
             "period": period,
             "start_date": start_date_str,
             "end_date": end_date_str,
+            "run_context": run_context,
         }
+        st.session_state["results_cs_v2"] = res_payload
+        st.session_state["results_v2"] = res_payload
 
-    if "results_v2" in st.session_state and st.session_state["results_v2"].get("mode") == "cross_sectional":
+    active_res = st.session_state.get("results_cs_v2")
+    if active_res is None and st.session_state.get("results_v2", {}).get("mode") == "cross_sectional":
+        active_res = st.session_state["results_v2"]
+    if active_res is not None:
+        st.session_state["results_v2"] = active_res
         _render_cross_sectional_results(
-            st.session_state["results_v2"], initial_capital, risk_free_rate, period,
+            active_res, initial_capital, risk_free_rate, period, current_params=p,
         )
     return True
 
@@ -180,6 +202,7 @@ def _render_cross_sectional_results(
     initial_capital: float,
     risk_free_rate: float,
     period: str,
+    current_params: dict | None = None,
 ) -> None:
     rank_df = res["rank_df"]
     weights = res["weights"]
@@ -187,6 +210,35 @@ def _render_cross_sectional_results(
     skipped = res.get("skipped_tickers", [])
     if skipped:
         st.warning(f"Skipped tickers (insufficient data or fetch failed): {', '.join(skipped)}")
+
+    ctx = res.get("run_context") or {}
+    if ctx:
+        window_lbl = (
+            f"{ctx['start_date']} to {ctx['end_date']}"
+            if ctx.get("start_date") and ctx.get("end_date")
+            else str(ctx.get("period", period))
+        )
+        st.caption(
+            f"Active Run: {len(ctx.get('cs_universe_tickers', []))} stocks | "
+            f"Method: {ctx.get('port_method')} | Top {ctx.get('top_n')} | "
+            f"Window: {window_lbl} | MA {ctx.get('ma_fast')}/{ctx.get('ma_slow')} | "
+            f"Cost: {ctx.get('cost_bps')} bps"
+        )
+        if current_params is not None:
+            stale = any([
+                list(current_params.get("cs_universe_tickers", [])) != ctx.get("cs_universe_tickers"),
+                int(current_params.get("top_n", 0)) != ctx.get("top_n"),
+                current_params.get("port_method") != ctx.get("port_method"),
+                current_params.get("period") != ctx.get("period"),
+                current_params.get("start_date") != ctx.get("start_date"),
+                current_params.get("end_date") != ctx.get("end_date"),
+                int(current_params.get("ma_fast", 0)) != ctx.get("ma_fast"),
+                int(current_params.get("ma_slow", 0)) != ctx.get("ma_slow"),
+                int(current_params.get("slippage", 0)) + int(current_params.get("commission", 0)) != ctx.get("cost_bps"),
+                bool(current_params.get("cs_regime_scale")) != bool(ctx.get("cs_regime_scale")),
+            ])
+            if stale:
+                st.info("Sidebar settings changed since this run. Click Run Strategy to refresh results.")
 
     cs_tabs = st.tabs([
         "Universe & Allocation",

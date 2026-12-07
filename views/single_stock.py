@@ -185,7 +185,19 @@ def handle_single_stock_mode(
             cost_sensitivity = cost_sensitivity_analysis(signal_df, config)
             breakeven_cost = find_breakeven_cost(cost_sensitivity)
 
-        st.session_state["results_v2"] = {
+        run_context = {
+            "selected_ticker": selected_ticker,
+            "period": period,
+            "start_date": start_date_str,
+            "end_date": end_date_str,
+            "ma_fast": int(ma_fast),
+            "ma_slow": int(ma_slow),
+            "execution_timing": execution_timing,
+            "cost_bps": int(slippage) + int(commission),
+            "use_wilder_rsi": bool(use_wilder_rsi),
+        }
+
+        res_payload = {
             "signal_df": signal_df,
             "bt_result": bt_result,
             "metrics": metrics,
@@ -201,21 +213,59 @@ def handle_single_stock_mode(
             "factor_corr": factor_corr,
             "cost_sensitivity": cost_sensitivity,
             "breakeven_cost": breakeven_cost,
+            "run_context": run_context,
             "mode": "single",
         }
+        st.session_state["results_single_v2"] = res_payload
+        st.session_state["results_v2"] = res_payload
 
-    if "results_v2" in st.session_state and st.session_state["results_v2"].get("mode") == "single":
-        _render_single_stock_results(st.session_state["results_v2"], slippage, commission)
+    active_res = st.session_state.get("results_single_v2")
+    if active_res is None and st.session_state.get("results_v2", {}).get("mode") == "single":
+        active_res = st.session_state["results_v2"]
+    if active_res is not None:
+        st.session_state["results_v2"] = active_res
+        _render_single_stock_results(active_res, slippage, commission, current_params=p)
     return True
 
 
-def _render_single_stock_results(res: dict, slippage: int, commission: int) -> None:
+def _render_single_stock_results(
+    res: dict,
+    slippage: int,
+    commission: int,
+    current_params: dict | None = None,
+) -> None:
     signal_df = res["signal_df"]
     bt = res["bt_result"]
     metrics = res["metrics"]
     bench_equity = res["bench_equity"]
     ticker = res["ticker"]
     config = res["config"]
+    ctx = res.get("run_context") or {}
+    if ctx:
+        window_lbl = (
+            f"{ctx['start_date']} to {ctx['end_date']}"
+            if ctx.get("start_date") and ctx.get("end_date")
+            else str(ctx.get("period", "5y"))
+        )
+        st.caption(
+            f"Active Run: {STOCK_UNIVERSE.get(ticker, ticker)} ({ticker}) | "
+            f"Window: {window_lbl} | MA {ctx.get('ma_fast')}/{ctx.get('ma_slow')} | "
+            f"Exec: {ctx.get('execution_timing')} | Cost: {ctx.get('cost_bps')} bps"
+        )
+        if current_params is not None:
+            stale = any([
+                current_params.get("selected_ticker") != ctx.get("selected_ticker"),
+                current_params.get("period") != ctx.get("period"),
+                current_params.get("start_date") != ctx.get("start_date"),
+                current_params.get("end_date") != ctx.get("end_date"),
+                int(current_params.get("ma_fast", 0)) != ctx.get("ma_fast"),
+                int(current_params.get("ma_slow", 0)) != ctx.get("ma_slow"),
+                current_params.get("execution_timing") != ctx.get("execution_timing"),
+                int(current_params.get("slippage", 0)) + int(current_params.get("commission", 0)) != ctx.get("cost_bps"),
+                bool(current_params.get("use_wilder_rsi")) != bool(ctx.get("use_wilder_rsi")),
+            ])
+            if stale:
+                st.info("Sidebar settings changed since this run. Click Run Strategy to refresh results.")
 
     st.markdown('<div class="section-title">Performance Summary</div>', unsafe_allow_html=True)
     m1, m2, m3, m4 = st.columns(4)
