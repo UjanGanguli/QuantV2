@@ -41,6 +41,7 @@ from quant_engine import (
     rank_universe_cross_sectional,
     run_backtest,
     run_long_short_backtest,
+    run_portfolio_backtest,
     run_walk_forward,
 )
 
@@ -1347,6 +1348,12 @@ def main():
 
             with st.spinner("Constructing portfolio weights..."):
                 weights = construct_portfolio_weights(rank_df, universe_data, port_method, top_n)
+                port_bt = run_portfolio_backtest(
+                    universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
+                    top_n=top_n, method=port_method, rebalance_freq=rebal_freq,
+                    initial_capital=initial_capital, quality_filter=quality_filter,
+                    regime_aware=regime_aware, cost_bps=slippage + commission,
+                )
 
             # IC Analysis
             ic_results = None
@@ -1376,6 +1383,7 @@ def main():
                 "port_method": port_method,
                 "ic_results": ic_results,
                 "ls_result": ls_result,
+                "port_bt": port_bt,
                 "initial_capital": initial_capital,
             }
 
@@ -1433,6 +1441,17 @@ def main():
                     fig.update_layout(**CHART_LAYOUT, height=350, title=f"Portfolio Weights ({res['port_method']})",
                         showlegend=True)
                     st.plotly_chart(fig, use_container_width=True)
+
+            port_bt = res.get("port_bt")
+            if port_bt and "error" not in port_bt:
+                pm = port_bt.get("metrics", {})
+                st.markdown("##### Historical Weighted Portfolio Backtest")
+                p1, p2, p3, p4 = st.columns(4)
+                p1.metric("Portfolio Return", f"{pm.get('Total Return (%)', 0):+.1f}%")
+                p2.metric("Portfolio Sharpe", f"{pm.get('Sharpe Ratio', 0):.2f}")
+                p3.metric("Portfolio Max DD", f"{pm.get('Max Drawdown (%)', 0):.1f}%")
+                p4.metric("Rebalances", f"{port_bt.get('n_rebalances', 0)}")
+                st.plotly_chart(plot_equity_curve(port_bt["equity"]), use_container_width=True)
 
             # Regime summary across universe
             st.markdown('<div class="section-title">🌡️ Universe Regime Summary</div>', unsafe_allow_html=True)

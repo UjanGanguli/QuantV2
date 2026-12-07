@@ -26,6 +26,7 @@ from quant_engine import (
     rank_universe_cross_sectional,
     run_backtest,
     run_long_short_backtest,
+    run_portfolio_backtest,
     run_walk_forward,
 )
 
@@ -170,8 +171,15 @@ def test_metrics_aligned_alpha_and_significance_tests():
     assert "Beta" in metrics
 
     strat_rets = strat_eq.pct_change().dropna()
-    boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=300, seed=42)
+    boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=300, block_size=5, risk_free_rate=0.065, n_trials=3, seed=42)
     assert boot["ci_low"] <= boot["sharpe_median"] <= boot["ci_high"]
+    assert "deflated_p_value" in boot
+    assert 0.0 <= boot["deflated_p_value"] <= 1.0
+
+    # Higher risk-free rate should lower Sharpe ratio
+    m_rf0 = compute_metrics(strat_eq, initial_capital=100_000.0, risk_free_rate=0.0)
+    m_rf7 = compute_metrics(strat_eq, initial_capital=100_000.0, risk_free_rate=0.07)
+    assert m_rf7["Sharpe Ratio"] < m_rf0["Sharpe Ratio"]
 
     perm = permutation_test_alpha(strat_rets, bench_rets, n_perms=300, seed=42)
     assert 0.0 <= perm["p_value"] <= 1.0
@@ -235,6 +243,12 @@ def test_cross_sectional_pipeline():
 
     ic = compute_rolling_ic(universe, forward_days=[5, 10], rolling_window=20)
     assert "5d" in ic and "10d" in ic
+    assert "t_stat_naive" in ic["5d"]
+
+    for m in ("equal_weight", "inverse_vol", "signal_weighted"):
+        p_bt = run_portfolio_backtest(universe, top_n=3, method=m, rebalance_freq=20)
+        assert "equity" in p_bt
+        assert p_bt["n_rebalances"] >= 1
 
     ls = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=20)
     assert "ls_equity" in ls

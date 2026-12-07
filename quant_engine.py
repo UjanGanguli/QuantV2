@@ -839,18 +839,56 @@ def bootstrap_sharpe_ci(
     n_bootstrap: int = 2000,
     confidence: float = 0.95,
     seed: Optional[int] = 42,
+    block_size: int = 5,
+    risk_free_rate: float = 0.0,
+    n_trials: int = 1,
 ) -> dict:
-    """Bootstrap confidence interval and p-value for annualized Sharpe ratio."""
+    """
+    Block-bootstrap confidence interval and Deflated Sharpe p-value for annualized Sharpe ratio.
+
+    Uses contiguous circular blocks (`block_size`) to preserve return autocorrelation
+    and volatility clustering, plus Bailey & Lopez de Prado Probabilistic/Deflated
+    Sharpe calculation accounting for skewness, kurtosis, and `n_trials`.
+    """
     returns_arr = returns.values
     n = len(returns_arr)
     rng = np.random.default_rng(seed)
+    daily_rf = risk_free_rate / 252.0
+    excess_arr = returns_arr - daily_rf
 
-    # Sample all bootstrap draws in one vectorized pass
-    indices = rng.integers(0, n, size=(n_bootstrap, n))
-    samples = returns_arr[indices]
+    if block_size > 1 and n > block_size:
+        n_blocks = int(np.ceil(n / block_size))
+        starts = rng.integers(0, n, size=(n_bootstrap, n_blocks))
+        offsets = np.arange(block_size)
+        block_idx = (starts[:, :, None] + offsets[None, None, :]) % n
+        indices = block_idx.reshape(n_bootstrap, n_blocks * block_size)[:, :n]
+    else:
+        indices = rng.integers(0, n, size=(n_bootstrap, n))
+
+    samples = excess_arr[indices]
     mus = samples.mean(axis=1)
     sigmas = samples.std(axis=1)
     sharpe_samples = np.where(sigmas > 0, np.sqrt(252) * mus / sigmas, 0.0)
+
+    obs_std = float(excess_arr.std())
+    obs_sharpe = float(np.sqrt(252) * excess_arr.mean() / obs_std) if obs_std > 0 else 0.0
+
+    # Probabilistic / Deflated Sharpe adjustment for skewness, kurtosis, and multiple trials
+    skew = float(sp_stats.skew(excess_arr)) if n > 2 else 0.0
+    kurt = float(sp_stats.kurtosis(excess_arr, fisher=False)) if n > 3 else 3.0
+    sr_daily = obs_sharpe / np.sqrt(252)
+    sr_thresh = 0.0
+    if n_trials > 1:
+        euler_gamma = 0.5772156649
+        z1 = float(sp_stats.norm.ppf(1.0 - 1.0 / n_trials))
+        z2 = float(sp_stats.norm.ppf(1.0 - 1.0 / (n_trials * np.e)))
+        sr_thresh = float(np.std(sharpe_samples) / np.sqrt(252)) * (
+            (1.0 - euler_gamma) * z1 + euler_gamma * z2
+        )
+
+    denom_sq = max(1e-9, 1.0 - skew * sr_daily + ((kurt - 1.0) / 4.0) * (sr_daily ** 2))
+    psr_z = ((sr_daily - sr_thresh) * np.sqrt(max(n - 1, 1))) / np.sqrt(denom_sq)
+    deflated_p_value = float(1.0 - sp_stats.norm.cdf(psr_z))
 
     alpha = (1 - confidence) / 2
     ci_low = float(np.percentile(sharpe_samples, alpha * 100))
@@ -860,9 +898,11 @@ def bootstrap_sharpe_ci(
     return {
         "sharpe_mean": round(float(np.mean(sharpe_samples)), 3),
         "sharpe_median": round(float(np.median(sharpe_samples)), 3),
+        "observed_sharpe": round(obs_sharpe, 3),
         "ci_low": round(ci_low, 3),
         "ci_high": round(ci_high, 3),
         "p_value": round(p_value, 4),
+        "deflated_p_value": round(deflated_p_value, 4),
         "is_significant": bool(p_value < 0.05),
         "distribution": sharpe_samples,
     }
@@ -1033,21 +1073,25 @@ def compute_metrics(
     equity: pd.Series,
     initial_capital: float = 100000.0,
     benchmark_returns: Optional[pd.Series] = None,
+    risk_free_rate: float = 0.0,
 ) -> dict:
     """Compute return, risk, drawdown, and benchmark-relative analytics."""
     returns = equity.pct_change().dropna()
     if len(returns) < 2:
         return {}
 
+    daily_rf = risk_free_rate / 252.0
+    excess_returns = returns - daily_rf
+
     total_ret = equity.iloc[-1] / equity.iloc[0] - 1.0
     n_years = len(returns) / 252.0
     cagr = (1.0 + total_ret) ** (1.0 / max(n_years, 0.01)) - 1.0
 
-    sharpe = np.sqrt(252) * returns.mean() / returns.std() if returns.std() > 0 else 0.0
+    sharpe = np.sqrt(252) * excess_returns.mean() / returns.std() if returns.std() > 0 else 0.0
 
-    downside = returns[returns < 0]
+    downside = excess_returns[excess_returns < 0]
     sortino_denom = downside.std() if len(downside) > 0 else returns.std()
-    sortino = np.sqrt(252) * returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
+    sortino = np.sqrt(252) * excess_returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
 
     drawdown = equity / equity.cummax() - 1.0
     max_dd = drawdown.min()
@@ -1084,7 +1128,10 @@ def compute_metrics(
             aligned.columns = ["strategy", "benchmark"]
             cov = np.cov(aligned["strategy"], aligned["benchmark"])
             beta = cov[0, 1] / cov[1, 1] if cov[1, 1] > 0 else 0.0
-            alpha = (aligned["strategy"].mean() - beta * aligned["benchmark"].mean()) * 252
+            alpha = (
+                (aligned["strategy"].mean() - daily_rf)
+                - beta * (aligned["benchmark"].mean() - daily_rf)
+            ) * 252
 
             active_returns = aligned["strategy"] - aligned["benchmark"]
             tracking_error = active_returns.std() * np.sqrt(252)
@@ -1174,17 +1221,31 @@ def compute_rolling_ic(
             ic_arr = np.array(ic_series)
             avg_ic = float(np.mean(ic_arr))
             ic_std = float(np.std(ic_arr))
-            t_stat = avg_ic / (ic_std / np.sqrt(len(ic_arr))) if ic_std > 0 else 0.0
+            n_obs = len(ic_arr)
+            t_stat_naive = avg_ic / (ic_std / np.sqrt(n_obs)) if ic_std > 0 else 0.0
+
+            # Newey-West HAC standard error to correct overlapping-horizon autocorrelation
+            max_lags = min(max(1, fwd - 1), max(1, n_obs // 4))
+            demean = ic_arr - avg_ic
+            nw_var = float(np.mean(demean ** 2))
+            for lag in range(1, max_lags + 1):
+                bartlett_w = 1.0 - lag / (max_lags + 1.0)
+                gamma_k = float(np.mean(demean[lag:] * demean[:-lag]))
+                nw_var += 2.0 * bartlett_w * gamma_k
+            se_nw = np.sqrt(max(nw_var, 1e-12) / n_obs)
+            t_stat_hac = avg_ic / se_nw if se_nw > 0 else 0.0
+
             hit_rate = float(np.mean(ic_arr > 0) * 100)
 
             results[f"{fwd}d"] = {
                 "ic_series": pd.Series(ic_arr, index=ic_dates),
                 "avg_ic": round(avg_ic, 4),
                 "ic_std": round(ic_std, 4),
-                "t_stat": round(float(t_stat), 2),
+                "t_stat": round(float(t_stat_hac), 2),
+                "t_stat_naive": round(float(t_stat_naive), 2),
                 "hit_rate": round(hit_rate, 1),
-                "is_significant": bool(abs(t_stat) > 2.0),
-                "n_observations": len(ic_arr),
+                "is_significant": bool(abs(t_stat_hac) > 2.0),
+                "n_observations": n_obs,
             }
 
     return results
@@ -1461,3 +1522,125 @@ def run_long_short_backtest(
         "total_cost_drag_pct": round(float(total_cost_drag * 100), 2),
         "avg_turnover_pct": round(float(np.mean(turnover_list) * 100) if turnover_list else 0.0, 1),
     }
+
+
+def run_portfolio_backtest(
+    universe_data: Dict[str, pd.DataFrame],
+    ma_fast: int = 20,
+    ma_slow: int = 50,
+    weights: tuple = (1.0, 1.0, 1.0),
+    top_n: int = 5,
+    method: str = "inverse_vol",
+    rebalance_freq: int = 20,
+    initial_capital: float = 100000.0,
+    quality_filter: bool = True,
+    regime_aware: bool = True,
+    cost_bps: float = 15.0,
+    risk_free_rate: float = 0.0,
+) -> dict:
+    """
+    Historical cross-sectional long-only portfolio backtest supporting
+    `equal_weight`, `inverse_vol`, and `signal_weighted` allocation methods.
+    """
+    processed = {}
+    for ticker, raw_df in universe_data.items():
+        try:
+            feat = compute_features(raw_df, ma_fast, ma_slow)
+            if len(feat) < 100:
+                continue
+            feat = detect_regime(feat)
+            sig = generate_signals(
+                feat,
+                weights[0],
+                weights[1],
+                weights[2],
+                quality_filter=quality_filter,
+                regime_aware=regime_aware,
+            )
+            processed[ticker] = sig
+        except Exception:
+            continue
+
+    if len(processed) < max(top_n, 2):
+        return {"error": "Not enough stocks"}
+
+    all_indices = [df.index for df in processed.values()]
+    common_start = max(idx.min() for idx in all_indices)
+    common_end = min(idx.max() for idx in all_indices)
+    ref_dates = processed[list(processed.keys())[0]].loc[common_start:common_end].index
+
+    if len(ref_dates) < rebalance_freq + 10:
+        return {"error": "Not enough common dates"}
+
+    port_returns = []
+    port_dates = []
+    prev_weights: Dict[str, float] = {}
+    rebalance_log = []
+
+    for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
+        rebal_date = ref_dates[i]
+
+        rows = []
+        sub_universe = {}
+        for ticker, df in processed.items():
+            if rebal_date in df.index:
+                rows.append({
+                    "ticker": ticker,
+                    "signal_strength": float(df.loc[rebal_date, "signal_strength"]),
+                })
+                sub_universe[ticker] = df.loc[:rebal_date]
+
+        if len(rows) < top_n:
+            continue
+
+        snap_df = pd.DataFrame(rows).sort_values("signal_strength", ascending=False).reset_index(drop=True)
+        w_map = construct_portfolio_weights(snap_df, sub_universe, method=method, top_n=top_n)
+        if not w_map:
+            continue
+
+        all_tickers = set(prev_weights) | set(w_map)
+        turnover = 0.5 * sum(abs(w_map.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
+        prev_weights = w_map
+        rebal_cost = turnover * 2.0 * (cost_bps / 10000.0)
+
+        rebalance_log.append({
+            "date": rebal_date.strftime("%Y-%m-%d"),
+            "holdings": ", ".join(f"{t.replace('.NS', '')} ({w * 100:.0f}%)" for t, w in w_map.items()),
+            "turnover_pct": round(turnover * 100.0, 1),
+        })
+
+        for day_offset, j in enumerate(range(i, min(i + rebalance_freq, len(ref_dates) - 1))):
+            d0 = ref_dates[j]
+            d1 = ref_dates[j + 1]
+            day_ret = 0.0
+            valid_w = 0.0
+            for t, w in w_map.items():
+                df = processed[t]
+                if d0 in df.index and d1 in df.index:
+                    r = float(df.loc[d1, "Close"] / df.loc[d0, "Close"] - 1.0)
+                    day_ret += w * r
+                    valid_w += w
+            if valid_w > 0:
+                if valid_w < 1.0:
+                    day_ret /= valid_w
+                if day_offset == 0:
+                    day_ret -= rebal_cost
+                port_returns.append(day_ret)
+                port_dates.append(d1)
+
+    if not port_returns:
+        return {"error": "No valid trading periods"}
+
+    ret_series = pd.Series(port_returns, index=port_dates, name="Portfolio Returns")
+    equity = initial_capital * (1.0 + ret_series).cumprod()
+    metrics = compute_metrics(equity, initial_capital=initial_capital, risk_free_rate=risk_free_rate)
+
+    return {
+        "equity": equity,
+        "returns": ret_series,
+        "metrics": metrics,
+        "rebalance_log": rebalance_log,
+        "method": method,
+        "n_rebalances": len(rebalance_log),
+    }
+
