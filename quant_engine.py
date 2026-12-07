@@ -339,12 +339,18 @@ def estimate_execution_cost(
     base_slippage_bps: float = 5,
     commission_bps: float = 10,
     price: Optional[float] = None,
+    include_nse_charges: bool = False,
+    side: str = "BUY",
 ) -> float:
     """
-    Estimate total one-way transaction cost (commission + slippage + square-root impact).
+    Estimate total one-way transaction cost.
 
-    When `price` is provided, average daily traded value is computed accurately as
-    `adv * price`; otherwise falls back to `adv * 100` for backward compatibility.
+    Components:
+    - Brokerage commission (bps)
+    - Base bid-ask slippage (bps)
+    - Square-root market impact using `adv * price` (falls back to `adv * 100`)
+    - Optional NSE equity delivery statutory charges (STT, exchange/SEBI fees,
+      stamp duty on BUY, and 18% GST on brokerage + exchange charges)
     """
     if trade_value <= 0:
         return 0.0
@@ -361,7 +367,15 @@ def estimate_execution_cost(
     else:
         impact = 0.0
 
-    return float(commission + slippage + impact)
+    statutory = 0.0
+    if include_nse_charges:
+        stt = trade_value * 0.001  # 0.1% NSE delivery STT on both sides
+        exch_sebi = trade_value * 0.0000325  # ~0.325 bps NSE + SEBI turnover
+        stamp_duty = trade_value * 0.00015 if side.upper() == "BUY" else 0.0
+        gst = 0.18 * (commission + exch_sebi)
+        statutory = stt + exch_sebi + stamp_duty + gst
+
+    return float(commission + slippage + impact + statutory)
 
 
 # ------------------------------------------------------------------
@@ -383,17 +397,25 @@ class BacktestConfig:
     mc_exit_sims: int = 500
     lookback: int = 60
     random_seed: Optional[int] = 42
+    execution_timing: str = "next_open"  # "next_open", "next_close", or "same_close"
+    include_nse_charges: bool = False
+    atr_stop_mult: Optional[float] = 2.5
+    trailing_stop_pct: Optional[float] = None
+    max_hold_days: Optional[int] = None
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     """
     Run single-asset event-driven backtest with vol-targeted sizing,
-    realistic execution costs, and regime-adjusted Monte Carlo / RSI exits.
+    realistic execution costs, stop-loss controls, and next-bar execution.
     """
     capital = float(config.initial_capital)
     position = 0.0
     entry_price = 0.0
+    entry_atr = 0.0
+    peak_price = 0.0
     entry_date = None
+    entry_bar_idx = -1
     equity_curve = []
     trades = []
     signals_log = []
@@ -404,9 +426,11 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 
     returns_arr = df["returns"].values
     close_arr = df["Close"].values
+    open_arr = df["Open"].values if "Open" in df.columns else close_arr
     rsi_arr = df["RSI"].values
     signal_arr = df["signal"].values
     vol_arr = df["volatility_20d"].values
+    atr_arr = df["ATR"].values if "ATR" in df.columns else (df["ATR_pct"].values / 100.0 * close_arr)
     atr_pct_arr = df["ATR_pct"].values
     adv_arr = df["adv_20d"].values
     signal_strength_arr = (
@@ -420,13 +444,136 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         regime_arr = np.full(len(df), "neutral")
 
     lookback = config.lookback
+    timing = config.execution_timing
+    pending_action: Optional[str] = None
+    pending_reason: str = ""
+    pending_signal_strength: float = 1.0
+
+    def _execute_buy(bar_idx: int, fill_price: float, bar_vol: float, sig_strength: float, regime: str) -> None:
+        nonlocal capital, position, entry_price, entry_atr, peak_price, entry_date, entry_bar_idx, total_costs
+        if capital <= 0 or fill_price <= 0:
+            return
+        if config.use_vol_sizing:
+            qty = compute_position_size(
+                capital,
+                fill_price,
+                bar_vol,
+                config.target_vol,
+                config.max_position_pct,
+                signal_strength=min(sig_strength / 2.0, 1.0),
+            )
+        else:
+            qty = capital / fill_price
+
+        if qty <= 0:
+            return
+
+        trade_value = qty * fill_price
+        cost = estimate_execution_cost(
+            trade_value,
+            float(adv_arr[bar_idx]),
+            float(atr_pct_arr[bar_idx]),
+            config.base_slippage_bps,
+            config.commission_bps,
+            price=fill_price,
+            include_nse_charges=config.include_nse_charges,
+            side="BUY",
+        )
+
+        if trade_value + cost > capital:
+            scale = capital / (trade_value + cost)
+            qty *= scale
+            trade_value = qty * fill_price
+            cost = estimate_execution_cost(
+                trade_value,
+                float(adv_arr[bar_idx]),
+                float(atr_pct_arr[bar_idx]),
+                config.base_slippage_bps,
+                config.commission_bps,
+                price=fill_price,
+                include_nse_charges=config.include_nse_charges,
+                side="BUY",
+            )
+            if trade_value + cost > capital:
+                cost = max(0.0, capital - trade_value)
+
+        capital -= (trade_value + cost)
+        total_costs += cost
+        position = qty
+        entry_price = fill_price
+        entry_atr = float(atr_arr[bar_idx])
+        peak_price = fill_price
+        entry_date = dates[bar_idx]
+        entry_bar_idx = bar_idx
+
+        trades.append({
+            "date": dates[bar_idx],
+            "type": "BUY",
+            "price": round(fill_price, 2),
+            "shares": round(position, 2),
+            "cost": round(cost, 2),
+            "regime": regime,
+            "reason": "SIGNAL",
+        })
+        signals_log.append({"date": dates[bar_idx], "action": "BUY", "price": fill_price})
+
+    def _execute_sell(bar_idx: int, fill_price: float, regime: str, reason: str) -> None:
+        nonlocal capital, position, entry_price, entry_atr, peak_price, entry_date, entry_bar_idx, total_costs
+        if position <= 0:
+            return
+        trade_value = position * fill_price
+        cost = estimate_execution_cost(
+            trade_value,
+            float(adv_arr[bar_idx]),
+            float(atr_pct_arr[bar_idx]),
+            config.base_slippage_bps,
+            config.commission_bps,
+            price=fill_price,
+            include_nse_charges=config.include_nse_charges,
+            side="SELL",
+        )
+        capital += (trade_value - cost)
+        total_costs += cost
+
+        pnl_pct = (fill_price / entry_price - 1.0) * 100.0 if entry_price > 0 else 0.0
+        hold_days = (dates[bar_idx] - entry_date).days if entry_date else 0
+
+        trades.append({
+            "date": dates[bar_idx],
+            "type": "SELL",
+            "price": round(fill_price, 2),
+            "shares": round(position, 2),
+            "cost": round(cost, 2),
+            "pnl_pct": round(pnl_pct, 2),
+            "hold_days": hold_days,
+            "regime": regime,
+            "reason": reason,
+        })
+        signals_log.append({"date": dates[bar_idx], "action": "SELL", "price": fill_price})
+        position = 0.0
+        entry_price = 0.0
+        entry_atr = 0.0
+        peak_price = 0.0
+        entry_date = None
+        entry_bar_idx = -1
 
     for i in range(lookback, len(df)):
-        sig = signal_arr[i]
-        price = float(close_arr[i])
-        rsi_val = float(rsi_arr[i])
-        current_vol = float(vol_arr[i])
+        close_price = float(close_arr[i])
+        open_price = float(open_arr[i])
         regime = str(regime_arr[i])
+
+        # Execute deferred t+1 orders at current bar open/close
+        if timing != "same_close" and pending_action is not None:
+            fill_p = open_price if timing == "next_open" else close_price
+            if pending_action == "BUY" and position == 0:
+                _execute_buy(i, fill_p, float(vol_arr[i]), pending_signal_strength, regime)
+            elif pending_action == "SELL" and position > 0:
+                _execute_sell(i, fill_p, regime, pending_reason)
+            pending_action = None
+            pending_reason = ""
+
+        sig = signal_arr[i]
+        rsi_val = float(rsi_arr[i])
 
         if regime == "bear":
             exit_threshold = config.exit_mc_threshold * 1.01
@@ -438,106 +585,53 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             exit_threshold = config.exit_mc_threshold
             rsi_exit = config.rsi_exit
 
-        # Entry
-        if sig == 1 and position == 0 and capital > 0 and price > 0:
-            if config.use_vol_sizing:
-                position = compute_position_size(
-                    capital,
-                    price,
-                    current_vol,
-                    config.target_vol,
-                    config.max_position_pct,
-                    signal_strength=min(float(signal_strength_arr[i]) / 2.0, 1.0),
-                )
+        # Evaluate signals & exits on bar i close
+        if position == 0 and sig == 1:
+            if timing == "same_close":
+                _execute_buy(i, close_price, float(vol_arr[i]), float(signal_strength_arr[i]), regime)
             else:
-                position = capital / price
+                pending_action = "BUY"
+                pending_signal_strength = float(signal_strength_arr[i])
 
-            if position > 0:
-                trade_value = position * price
-                cost = estimate_execution_cost(
-                    trade_value,
-                    float(adv_arr[i]),
-                    float(atr_pct_arr[i]),
-                    config.base_slippage_bps,
-                    config.commission_bps,
-                    price=price,
-                )
-
-                # Prevent cash from going negative when sizing reaches ~100% of capital
-                if trade_value + cost > capital:
-                    scale = capital / (trade_value + cost)
-                    position *= scale
-                    trade_value = position * price
-                    cost = estimate_execution_cost(
-                        trade_value,
-                        float(adv_arr[i]),
-                        float(atr_pct_arr[i]),
-                        config.base_slippage_bps,
-                        config.commission_bps,
-                        price=price,
-                    )
-                    if trade_value + cost > capital:
-                        cost = max(0.0, capital - trade_value)
-
-                capital -= (trade_value + cost)
-                total_costs += cost
-                entry_price = price
-                entry_date = dates[i]
-
-                trades.append({
-                    "date": dates[i],
-                    "type": "BUY",
-                    "price": price,
-                    "shares": round(position, 2),
-                    "cost": round(cost, 2),
-                    "regime": regime,
-                })
-                signals_log.append({"date": dates[i], "action": "BUY", "price": price})
-
-        # Exit
         elif position > 0:
-            hist_returns = returns_arr[max(0, i - lookback):i]
-            expected_move = monte_carlo_exit_vectorized(
-                hist_returns,
-                config.mc_exit_horizon,
-                config.mc_exit_sims,
-                rng=rng,
-            )
+            peak_price = max(peak_price, close_price)
+            exit_reason: Optional[str] = None
 
-            if expected_move < exit_threshold or rsi_val > rsi_exit:
-                trade_value = position * price
-                cost = estimate_execution_cost(
-                    trade_value,
-                    float(adv_arr[i]),
-                    float(atr_pct_arr[i]),
-                    config.base_slippage_bps,
-                    config.commission_bps,
-                    price=price,
+            if config.atr_stop_mult is not None and config.atr_stop_mult > 0 and entry_atr > 0:
+                if close_price <= entry_price - config.atr_stop_mult * entry_atr:
+                    exit_reason = "ATR_STOP"
+
+            if exit_reason is None and config.trailing_stop_pct is not None and config.trailing_stop_pct > 0:
+                if close_price <= peak_price * (1.0 - config.trailing_stop_pct):
+                    exit_reason = "TRAILING_STOP"
+
+            if exit_reason is None and config.max_hold_days is not None and config.max_hold_days > 0:
+                if (i - entry_bar_idx) >= config.max_hold_days:
+                    exit_reason = "MAX_HOLD"
+
+            if exit_reason is None:
+                hist_returns = returns_arr[max(0, i - lookback):i]
+                expected_move = monte_carlo_exit_vectorized(
+                    hist_returns,
+                    config.mc_exit_horizon,
+                    config.mc_exit_sims,
+                    rng=rng,
                 )
-                capital += (trade_value - cost)
-                total_costs += cost
+                if expected_move < exit_threshold:
+                    exit_reason = "MONTE_CARLO"
+                elif rsi_val > rsi_exit:
+                    exit_reason = "RSI"
 
-                pnl_pct = (price / entry_price - 1) * 100
-                hold_days = (dates[i] - entry_date).days if entry_date else 0
+            if exit_reason is not None:
+                if timing == "same_close":
+                    _execute_sell(i, close_price, regime, exit_reason)
+                else:
+                    pending_action = "SELL"
+                    pending_reason = exit_reason
 
-                trades.append({
-                    "date": dates[i],
-                    "type": "SELL",
-                    "price": price,
-                    "shares": round(position, 2),
-                    "cost": round(cost, 2),
-                    "pnl_pct": round(pnl_pct, 2),
-                    "hold_days": hold_days,
-                    "regime": regime,
-                })
-                signals_log.append({"date": dates[i], "action": "SELL", "price": price})
-                position = 0.0
-                entry_price = 0.0
-                entry_date = None
-
-        equity = (position * price + capital) if position > 0 else capital
+        equity = (position * close_price + capital) if position > 0 else capital
         equity_curve.append(equity)
-        daily_positions.append(position * price if position > 0 else 0.0)
+        daily_positions.append(position * close_price if position > 0 else 0.0)
 
     equity_series = pd.Series(equity_curve, index=dates[lookback:], name="Equity")
 
@@ -1027,6 +1121,11 @@ def cost_sensitivity_analysis(
             mc_exit_sims=base_config.mc_exit_sims,
             lookback=base_config.lookback,
             random_seed=base_config.random_seed,
+            execution_timing=base_config.execution_timing,
+            include_nse_charges=base_config.include_nse_charges,
+            atr_stop_mult=base_config.atr_stop_mult,
+            trailing_stop_pct=base_config.trailing_stop_pct,
+            max_hold_days=base_config.max_hold_days,
         )
 
         bt = run_backtest(df, config)
@@ -1088,8 +1187,13 @@ def run_long_short_backtest(
     initial_capital: float = 100000.0,
     quality_filter: bool = True,
     regime_aware: bool = True,
+    cost_bps: float = 15.0,
+    short_borrow_bps_pa: float = 100.0,
 ) -> dict:
-    """Dollar-neutral cross-sectional long-short portfolio backtest."""
+    """
+    Dollar-neutral cross-sectional long-short portfolio backtest with turnover
+    transaction costs and annualized short-borrow drag.
+    """
     processed = {}
     for ticker, raw_df in universe_data.items():
         try:
@@ -1127,6 +1231,11 @@ def run_long_short_backtest(
     short_returns = []
     ls_dates = []
     rebalance_log = []
+    prev_longs: set = set()
+    prev_shorts: set = set()
+    total_cost_drag = 0.0
+    turnover_list = []
+    daily_borrow_cost = (short_borrow_bps_pa / 10000.0) / 252.0
 
     for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
         rebal_date = ref_dates[i]
@@ -1143,15 +1252,27 @@ def run_long_short_backtest(
         longs = sorted_tickers[:top_n]
         shorts = sorted_tickers[-bottom_n:]
 
+        long_set = set(longs)
+        short_set = set(shorts)
+        long_turnover = 1.0 if not prev_longs else len(long_set - prev_longs) / max(len(long_set), 1)
+        short_turnover = 1.0 if not prev_shorts else len(short_set - prev_shorts) / max(len(short_set), 1)
+        prev_longs = long_set
+        prev_shorts = short_set
+
+        # Round-trip rebalancing cost: exit replaced names + enter new names on each leg
+        rebal_cost = (long_turnover + short_turnover) * 2.0 * (cost_bps / 10000.0)
+        turnover_list.append((long_turnover + short_turnover) / 2.0)
+
         rebalance_log.append({
             "date": rebal_date.strftime("%Y-%m-%d"),
             "longs": [t.replace(".NS", "") for t in longs],
             "shorts": [t.replace(".NS", "") for t in shorts],
             "long_avg_score": round(float(np.mean([scores[t] for t in longs])), 3),
             "short_avg_score": round(float(np.mean([scores[t] for t in shorts])), 3),
+            "turnover_pct": round((long_turnover + short_turnover) * 50.0, 1),
         })
 
-        for j in range(i, min(i + rebalance_freq, len(ref_dates) - 1)):
+        for day_offset, j in enumerate(range(i, min(i + rebalance_freq, len(ref_dates) - 1))):
             date_today = ref_dates[j]
             date_tomorrow = ref_dates[j + 1]
 
@@ -1173,7 +1294,9 @@ def run_long_short_backtest(
             if long_ret and short_ret:
                 avg_long = float(np.mean(long_ret))
                 avg_short = float(np.mean(short_ret))
-                ls_ret = avg_long - avg_short
+                day_cost = daily_borrow_cost + (rebal_cost if day_offset == 0 else 0.0)
+                total_cost_drag += day_cost
+                ls_ret = avg_long - avg_short - day_cost
 
                 ls_returns.append(ls_ret)
                 long_returns.append(avg_long)
@@ -1214,4 +1337,6 @@ def run_long_short_backtest(
         "max_dd": round(float(max_dd), 2),
         "n_rebalances": len(rebalance_log),
         "avg_daily_ls_return": round(float(ls_series.mean() * 10000), 2),
+        "total_cost_drag_pct": round(float(total_cost_drag * 100), 2),
+        "avg_turnover_pct": round(float(np.mean(turnover_list) * 100) if turnover_list else 0.0, 1),
     }

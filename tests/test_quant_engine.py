@@ -48,8 +48,10 @@ def make_synthetic_ohlcv(
     volume = rng.integers(500_000, 3_000_000, size=n_days).astype(float)
 
     # Inject a couple of high-volume spikes so volume factor triggers in tests
-    volume[120] *= 5.0
-    volume[220] *= 6.0
+    if n_days > 120:
+        volume[120] *= 5.0
+    if n_days > 220:
+        volume[220] *= 6.0
 
     return pd.DataFrame(
         {"Open": open_p, "High": high, "Low": low, "Close": close, "Volume": volume},
@@ -226,3 +228,58 @@ def test_cross_sectional_pipeline():
     ls = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=20)
     assert "ls_equity" in ls
     assert ls["n_rebalances"] >= 1
+    assert ls["total_cost_drag_pct"] >= 0.0
+
+    ls_zero_cost = run_long_short_backtest(
+        universe, top_n=3, bottom_n=3, rebalance_freq=20, cost_bps=0.0, short_borrow_bps_pa=0.0,
+    )
+    assert ls_zero_cost["total_return"] >= ls["total_return"]
+
+
+def test_nse_statutory_costs_and_stop_exits_and_t_plus_1():
+    base_cost = estimate_execution_cost(100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0)
+    nse_buy = estimate_execution_cost(
+        100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0, include_nse_charges=True, side="BUY",
+    )
+    nse_sell = estimate_execution_cost(
+        100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0, include_nse_charges=True, side="SELL",
+    )
+    assert nse_buy > nse_sell > base_cost
+
+    # Construct sharp drop after entry to verify ATR stop-loss triggers at t+1
+    raw = make_synthetic_ohlcv(n_days=250, drift=0.002, seed=42)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    df.iloc[65, df.columns.get_loc("signal")] = 1
+    # Crash close after entry
+    df.iloc[68:, df.columns.get_loc("Close")] *= 0.70
+    df.iloc[68:, df.columns.get_loc("Open")] *= 0.70
+
+    cfg = BacktestConfig(
+        initial_capital=100_000.0,
+        use_vol_sizing=False,
+        execution_timing="next_open",
+        atr_stop_mult=1.5,
+        mc_exit_sims=50,
+        random_seed=42,
+    )
+    bt = run_backtest(df, cfg)
+    sells = [t for t in bt["trades"] if t["type"] == "SELL"]
+    assert len(sells) >= 1
+    assert any(t["reason"] in {"ATR_STOP", "MONTE_CARLO", "RSI"} for t in sells)
+
+    # Max hold days test
+    cfg_hold = BacktestConfig(
+        initial_capital=100_000.0,
+        use_vol_sizing=False,
+        execution_timing="next_open",
+        atr_stop_mult=None,
+        max_hold_days=5,
+        exit_mc_threshold=0.0,
+        rsi_exit=100.0,
+        mc_exit_sims=50,
+        random_seed=42,
+    )
+    bt_hold = run_backtest(df, cfg_hold)
+    hold_sells = [t for t in bt_hold["trades"] if t["type"] == "SELL"]
+    assert any(t["reason"] == "MAX_HOLD" for t in hold_sells)
+
