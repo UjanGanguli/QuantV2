@@ -38,7 +38,7 @@ Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
 - **Execution Cost & NSE Statutory Charges**: Models brokerage commission, base slippage, square-root market impact (`adv * price`), and optional NSE delivery statutory charges (STT, exchange/SEBI fees, buyer stamp duty, and GST).
 - **Walk-Forward Optimization**: Performs in-sample parameter grid selection on each training slice and evaluates out-of-sample folds.
 - **Statistical Significance Testing**: Runs circular block bootstrap confidence intervals with Deflated Sharpe Ratio p-values and sign-flip permutation tests against Stock Buy & Hold or Nifty 50 (`^NSEI`).
-- **Diagnostics, Presets & Exports**: Factor correlation matrices, 11-level transaction cost sensitivity with breakeven estimation, stitched Walk-Forward OOS equity, drawdown duration metrics, rolling 60-day Sharpe/Beta charts, baseline run pinning/overlay, JSON preset import/export, and CSV/JSON exports.
+- Built-in 1-click starter strategy templates (`Balanced Swing`, `Momentum Core`, `NSE Cash Conservative`), independent per-mode result state (`results_single_v2` / `results_cs_v2`), Active Run Context banners, JSON preset import/export, and CSV/JSON exports
 
 ### Cross-Sectional Portfolio Mode
 - **Customizable Universe Presets & Health Reporting**: Pick sector/basket presets (`UNIVERSE_PRESETS`), customize the 20 pre-configured NSE stocks, add custom NSE tickers, and view warnings for any skipped symbols.
@@ -131,7 +131,7 @@ In **Single Stock** mode, results are organized across 11 tabs:
 10. **Trade Log**: Round-trip summary, exit reasons, regime-level P&L breakdown, and CSV/JSON export.
 11. **How It Works**: Built-in strategy and metric documentation.
 
-In **Cross-Sectional** mode, the dashboard provides:
+In **Cross-Sectional** mode, results are organized into four focused tabs (`Universe & Allocation`, `Weighted Portfolio`, `IC & Regimes`, `Long-Short Backtest`):
 - Ranked universe table with sector labels and CSV export
 - Portfolio allocation weights (`inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity`), sector exposure table, and CSV export
 - Historical weighted portfolio backtest equity, drawdown, summary metrics (including VaR/CVaR and average exposure), optional volatility targeting / regime exposure scaling, and equity/rebalance CSV exports
@@ -188,6 +188,8 @@ Pre-configured 20-stock NSE large-cap universe (`STOCK_UNIVERSE` and `STOCK_SECT
 
 ```text
 QuantV2/
+├── .streamlit/
+│   └── config.toml            # Native Streamlit dark theme configuration
 ├── .devcontainer/
 │   └── devcontainer.json      # Dev container setup with runtime & dev dependencies
 ├── .github/

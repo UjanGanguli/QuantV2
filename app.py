@@ -13,6 +13,7 @@ import json
 from datetime import date, timedelta
 from typing import Optional
 
+import pandas as pd
 import streamlit as st
 
 from data_layer import (
@@ -23,6 +24,7 @@ from data_layer import (
     fetch_ticker_news,
 )
 from quant_engine import (
+    STOCK_SECTORS,
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
     normalize_nse_ticker,
@@ -457,6 +459,88 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
     return out
 
 
+def _apply_starter_preset(name: str) -> None:
+    preset = STARTER_PRESETS.get(name)
+    if preset:
+        cfg = dict(preset)
+        st.session_state["loaded_preset_v2"] = cfg
+        st.session_state["_pending_preset_v2"] = cfg
+        st.rerun()
+
+
+STARTER_PRESETS = {
+    "Balanced Swing": {
+        "mode": "Single Stock",
+        "selected_ticker": "RELIANCE.NS",
+        "benchmark_choice": "Nifty 50 (^NSEI)",
+        "period": "5y",
+        "use_custom_dates": False,
+        "ma_fast": 20,
+        "ma_slow": 50,
+        "wt_mom": 1.0,
+        "wt_mr": 1.0,
+        "wt_vol": 1.0,
+        "use_vol_sizing": True,
+        "target_vol": 0.15,
+        "max_position": 1.0,
+        "regime_aware": True,
+        "quality_filter": True,
+        "execution_timing": "next_open",
+        "include_nse_charges": False,
+        "integer_shares": False,
+        "atr_stop_mult": 2.5,
+        "use_wilder_rsi": True,
+    },
+    "Momentum Core": {
+        "mode": "Cross-Sectional",
+        "universe_preset": "Nifty Top 15 (Default)",
+        "period": "5y",
+        "use_custom_dates": False,
+        "top_n": 5,
+        "port_method": "risk_parity",
+        "max_sector_pct": 0.40,
+        "rank_buffer": 2,
+        "run_long_short": True,
+        "bottom_n": 5,
+        "rebal_freq": 20,
+        "run_ic": True,
+        "cs_regime_scale": True,
+        "ma_fast": 20,
+        "ma_slow": 50,
+        "wt_mom": 1.5,
+        "wt_mr": 0.5,
+        "wt_vol": 1.2,
+        "use_vol_sizing": True,
+        "target_vol": 0.15,
+        "max_position": 1.0,
+        "regime_aware": True,
+        "quality_filter": True,
+    },
+    "NSE Cash Conservative": {
+        "mode": "Single Stock",
+        "selected_ticker": "TCS.NS",
+        "benchmark_choice": "Buy & Hold (Stock)",
+        "period": "5y",
+        "use_custom_dates": False,
+        "ma_fast": 25,
+        "ma_slow": 100,
+        "wt_mom": 1.0,
+        "wt_mr": 0.8,
+        "wt_vol": 1.0,
+        "use_vol_sizing": True,
+        "target_vol": 0.10,
+        "max_position": 0.75,
+        "regime_aware": True,
+        "quality_filter": True,
+        "execution_timing": "next_open",
+        "include_nse_charges": True,
+        "integer_shares": True,
+        "atr_stop_mult": 2.0,
+        "use_wilder_rsi": True,
+    },
+}
+
+
 def _render_disclaimer() -> None:
     st.markdown("---")
     st.caption(
@@ -632,29 +716,28 @@ def main():
             wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol")
 
             st.markdown("---")
-            st.markdown("##### Risk Management")
-            use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
-            if use_vol_sizing:
-                target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
-                max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
-            else:
-                target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
-                max_position = 1.0
+            with st.expander("Risk Management", expanded=False):
+                use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
+                if use_vol_sizing:
+                    target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
+                    max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
+                else:
+                    target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
+                    max_position = 1.0
 
-            regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
-            quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
+                regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
+                quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
 
-            st.markdown("---")
-            st.markdown("##### Execution & Costs")
-            initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
-            slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
-            commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
-            execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
-            include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
-            integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
-            risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
+            with st.expander("Execution & Costs", expanded=False):
+                initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
+                slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
+                commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
+                execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
+                include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
+                integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
+                risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
 
-            with st.expander("Advanced Engine & Stop Settings"):
+            with st.expander("Advanced Engine & Stop Settings", expanded=False):
                 use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True, key="w_use_wilder_rsi")
                 check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True, key="w_check_intraday_stops")
                 atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult")
@@ -668,15 +751,14 @@ def main():
                 lookback = st.number_input("Lookback Window (bars)", min_value=20, max_value=120, value=60, step=10, key="w_lookback")
                 random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1, key="w_random_seed")
 
-            st.markdown("---")
-            st.markdown("##### Validation")
-            run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
-            if run_wf:
-                wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
-            else:
-                wf_folds = int(st.session_state.get("w_wf_folds", 5))
+            with st.expander("Validation & Significance", expanded=False):
+                run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
+                if run_wf:
+                    wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
+                else:
+                    wf_folds = int(st.session_state.get("w_wf_folds", 5))
 
-            run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
+                run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
 
             st.markdown("---")
             with st.expander("Strategy Preset (JSON)"):
@@ -766,6 +848,13 @@ def main():
                 fetch_ticker_news.clear()
                 fetch_category_news.clear()
                 st.success("Market data cache cleared. Run strategy to fetch fresh prices.")
+            starter_choice = st.selectbox(
+                "Starter Template",
+                options=list(STARTER_PRESETS.keys()),
+                key="w_starter_choice",
+            )
+            if st.button("Load Starter Template", use_container_width=True):
+                _apply_starter_preset(starter_choice)
 
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
@@ -793,6 +882,18 @@ def main():
 
     if not run_btn and not mode_has_results:
         st.markdown("###")
+        st.markdown('<div class="section-title">Quick-Start Templates</div>', unsafe_allow_html=True)
+        scols = st.columns(len(STARTER_PRESETS))
+        for idx, (preset_name, preset_cfg) in enumerate(STARTER_PRESETS.items()):
+            with scols[idx]:
+                if st.button(f"Load: {preset_name}", use_container_width=True, key=f"starter_btn_{idx}"):
+                    _apply_starter_preset(preset_name)
+                st.caption(
+                    f"Mode: {preset_cfg['mode']} | "
+                    f"MA {preset_cfg['ma_fast']}/{preset_cfg['ma_slow']}"
+                )
+
+        st.markdown("###")
         st.markdown("""<div class="explain-box-purple">
             <strong>What's New in v2:</strong><br>
             1. <strong>Walk-Forward Validation</strong> — No more overfitting. Rolling OOS testing across multiple folds.<br>
@@ -801,14 +902,20 @@ def main():
             4. <strong>Cross-Sectional Mode</strong> — Rank the entire universe, construct weighted portfolios.<br>
             5. <strong>Statistical Significance</strong> — Bootstrap Sharpe CI + permutation test for alpha.<br>
             6. <strong>Execution Cost Model</strong> — Market impact scales with ADV (Almgren-Chriss square-root).<br>
-            7. <strong>Enhanced Signals</strong> — Graded factor scores, quality gate, regime scaling.
+            7. <strong>Market News & Sector Feed</strong> — Live categorized market and ticker headlines.
         </div>""", unsafe_allow_html=True)
         st.markdown("###")
         st.markdown('<div class="section-title">Available Universe</div>', unsafe_allow_html=True)
-        cols = st.columns(4)
-        for i, (tick, name) in enumerate(STOCK_UNIVERSE.items()):
-            with cols[i % 4]:
-                st.markdown(f"**{name}**  \n`{tick.replace('.NS','')}`")
+        univ_df = pd.DataFrame([
+            {
+                "Ticker": tick.replace(".NS", ""),
+                "Company": name,
+                "Sector": STOCK_SECTORS.get(tick, "Other"),
+                "Symbol": tick,
+            }
+            for tick, name in STOCK_UNIVERSE.items()
+        ])
+        st.dataframe(univ_df, use_container_width=True, hide_index=True)
         return
 
     runtime_params = _apply_preset_overrides({
