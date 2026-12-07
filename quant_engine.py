@@ -71,6 +71,18 @@ STOCK_SECTORS: Dict[str, str] = {
     "ADANIENT.NS": "Industrials",
 }
 
+UNIVERSE_PRESETS: Dict[str, List[str]] = {
+    "All 20 NSE Large-Cap": list(STOCK_UNIVERSE.keys()),
+    "Nifty Financials": [k for k, v in STOCK_SECTORS.items() if v == "Financials"],
+    "Nifty IT & Telecom": [k for k, v in STOCK_SECTORS.items() if v in {"IT", "Telecom"}],
+    "Autos, Metals & Industrials": [
+        k for k, v in STOCK_SECTORS.items() if v in {"Autos", "Metals", "Industrials"}
+    ],
+    "Consumer, FMCG, Pharma & Energy": [
+        k for k, v in STOCK_SECTORS.items() if v in {"Consumer", "FMCG", "Pharma", "Energy"}
+    ],
+}
+
 
 def normalize_nse_ticker(symbol: str) -> str:
     """Normalize a user-entered ticker symbol to Yahoo Finance NSE format."""
@@ -1250,6 +1262,21 @@ def compute_metrics(
     drawdown = equity / equity.cummax() - 1.0
     max_dd = drawdown.min()
 
+    # Underwater drawdown episode durations (in trading bars)
+    underwater = drawdown < 0
+    dd_durations: List[int] = []
+    cur_len = 0
+    for is_uw in underwater.values:
+        if is_uw:
+            cur_len += 1
+        elif cur_len > 0:
+            dd_durations.append(cur_len)
+            cur_len = 0
+    if cur_len > 0:
+        dd_durations.append(cur_len)
+    max_dd_days = int(max(dd_durations)) if dd_durations else 0
+    avg_dd_days = round(float(np.mean(dd_durations)), 1) if dd_durations else 0.0
+
     calmar = cagr / abs(max_dd) if abs(max_dd) > 0 else 0.0
     win_rate = (returns > 0).sum() / len(returns) * 100.0
 
@@ -1270,6 +1297,8 @@ def compute_metrics(
         "Sharpe Ratio": round(float(sharpe), 2),
         "Sortino Ratio": round(float(sortino), 2),
         "Max Drawdown (%)": round(float(max_dd * 100), 2),
+        "Max Drawdown Days": max_dd_days,
+        "Avg Drawdown Days": avg_dd_days,
         "Calmar Ratio": round(float(calmar), 2),
         "Daily Win Rate (%)": round(float(win_rate), 1),
         "Profit Factor": round(float(profit_factor), 2),
@@ -1349,10 +1378,13 @@ def compute_rolling_ic(
             r_row = fwd_ret_mat[i]
             valid = np.isfinite(s_row) & np.isfinite(r_row)
             if valid.sum() >= 5:
-                corr, _ = sp_stats.spearmanr(s_row[valid], r_row[valid])
-                if not np.isnan(corr):
-                    ic_series.append(corr)
-                    ic_dates.append(dates[i])
+                s_sub = s_row[valid]
+                r_sub = r_row[valid]
+                if np.std(s_sub) > 0 and np.std(r_sub) > 0:
+                    corr, _ = sp_stats.spearmanr(s_sub, r_sub)
+                    if not np.isnan(corr):
+                        ic_series.append(corr)
+                        ic_dates.append(dates[i])
 
         if ic_series:
             ic_arr = np.array(ic_series)

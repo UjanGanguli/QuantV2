@@ -8,6 +8,7 @@
 ╚══════════════════════════════════════════════════════════════════╝
 """
 
+import json
 import logging
 import streamlit as st
 import pandas as pd
@@ -23,6 +24,7 @@ from quant_engine import (
     BENCHMARK_TICKER,
     STOCK_SECTORS,
     STOCK_UNIVERSE,
+    UNIVERSE_PRESETS,
     BacktestConfig,
     RegimeState,
     apply_sector_cap,
@@ -540,6 +542,74 @@ def plot_walk_forward_results(wf_results):
     return fig
 
 
+def plot_walk_forward_equity(wf_results, initial_capital: float = 100000.0):
+    """Chain fold out-of-sample equity curves into a continuous normalized OOS equity curve."""
+    equities = wf_results.get("oos_equities") or []
+    if not equities:
+        return None
+
+    stitched = []
+    cur_cap = float(initial_capital)
+    for eq in equities:
+        if len(eq) < 2 or eq.iloc[0] <= 0:
+            continue
+        norm = (eq / eq.iloc[0]) * cur_cap
+        cur_cap = float(norm.iloc[-1])
+        stitched.append(norm)
+
+    if not stitched:
+        return None
+
+    full_oos = pd.concat(stitched)
+    full_oos = full_oos[~full_oos.index.duplicated(keep="last")].sort_index()
+    fig = go.Figure(go.Scatter(
+        x=full_oos.index,
+        y=full_oos.values,
+        mode="lines",
+        line=dict(color="#a855f7", width=2.2),
+        fill="tozeroy",
+        fillcolor="rgba(168,85,247,0.08)",
+        name="Stitched OOS Equity",
+    ))
+    fig.update_layout(**CHART_LAYOUT, height=320, title="Stitched Out-of-Sample Walk-Forward Equity (₹)")
+    return fig
+
+
+def plot_rolling_risk(strategy_returns: pd.Series, benchmark_returns: pd.Series = None, window: int = 60):
+    """Plot rolling 60-day annualized Sharpe and rolling 60-day Beta vs benchmark."""
+    roll_mean = strategy_returns.rolling(window).mean()
+    roll_std = strategy_returns.rolling(window).std().replace(0.0, np.nan)
+    roll_sharpe = (roll_mean / roll_std) * np.sqrt(252)
+
+    has_bench = benchmark_returns is not None and len(benchmark_returns) > window
+    rows = 2 if has_bench else 1
+    titles = ["Rolling 60-Day Sharpe", "Rolling 60-Day Beta"] if has_bench else ["Rolling 60-Day Sharpe"]
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.1, subplot_titles=titles)
+
+    clean_sh = roll_sharpe.dropna()
+    fig.add_trace(
+        go.Scatter(x=clean_sh.index, y=clean_sh.values, mode="lines", line=dict(color="#00e88f", width=1.8), name="Rolling Sharpe"),
+        row=1, col=1,
+    )
+    fig.add_hline(y=0, line_dash="dot", line_color="#6b6b80", opacity=0.6, row=1, col=1)
+
+    if has_bench:
+        aligned = pd.concat([strategy_returns, benchmark_returns], axis=1, join="inner").dropna()
+        if len(aligned) > window:
+            aligned.columns = ["s", "b"]
+            roll_cov = aligned["s"].rolling(window).cov(aligned["b"])
+            roll_var = aligned["b"].rolling(window).var().replace(0.0, np.nan)
+            roll_beta = (roll_cov / roll_var).dropna()
+            fig.add_trace(
+                go.Scatter(x=roll_beta.index, y=roll_beta.values, mode="lines", line=dict(color="#5b7fff", width=1.8), name="Rolling Beta"),
+                row=2, col=1,
+            )
+            fig.add_hline(y=1.0, line_dash="dot", line_color="#ffb347", opacity=0.5, row=2, col=1)
+
+    fig.update_layout(**CHART_LAYOUT, height=420 if has_bench else 260, showlegend=True)
+    return fig
+
+
 # ══════════════════════════════════════════════════════════════════
 # INFORMATION COEFFICIENT (IC) ANALYSIS
 # ══════════════════════════════════════════════════════════════════
@@ -758,10 +828,11 @@ def main():
             )
         else:
             st.markdown("##### 📌 Portfolio Settings")
+            universe_preset = st.selectbox("Universe Preset", options=list(UNIVERSE_PRESETS.keys()))
             selected_universe = st.multiselect(
                 "Universe Tickers",
                 options=list(STOCK_UNIVERSE.keys()),
-                default=list(STOCK_UNIVERSE.keys()),
+                default=UNIVERSE_PRESETS[universe_preset],
                 format_func=lambda x: x.replace(".NS", ""),
             )
             extra_universe_raw = st.text_input(
@@ -853,6 +924,51 @@ def main():
         run_sig_test = st.toggle("Statistical Significance Tests", value=True)
 
         st.markdown("---")
+        with st.expander("Strategy Preset (JSON)"):
+            uploaded_preset = st.file_uploader("Load Preset JSON", type=["json"], key="preset_upload")
+            if uploaded_preset is not None:
+                try:
+                    loaded_cfg = json.loads(uploaded_preset.getvalue().decode("utf-8"))
+                    st.session_state["loaded_preset_v2"] = loaded_cfg
+                    st.success("Loaded preset JSON values (applied below).")
+                except Exception as exc:
+                    st.error(f"Invalid preset JSON: {exc}")
+
+            preset_payload = {
+                "period": period,
+                "ma_fast": int(ma_fast),
+                "ma_slow": int(ma_slow),
+                "wt_mom": float(wt_mom),
+                "wt_mr": float(wt_mr),
+                "wt_vol": float(wt_vol),
+                "use_vol_sizing": bool(use_vol_sizing),
+                "target_vol": float(target_vol),
+                "max_position": float(max_position),
+                "regime_aware": bool(regime_aware),
+                "quality_filter": bool(quality_filter),
+                "initial_capital": float(initial_capital),
+                "slippage": int(slippage),
+                "commission": int(commission),
+                "execution_timing": execution_timing,
+                "include_nse_charges": bool(include_nse_charges),
+                "integer_shares": bool(integer_shares),
+                "risk_free_rate": float(risk_free_rate),
+                "use_wilder_rsi": bool(use_wilder_rsi),
+                "check_intraday_stops": bool(check_intraday_stops),
+                "atr_stop_mult": float(atr_stop_mult_val),
+                "trailing_stop_pct": float(trailing_stop_val),
+                "min_hold_days": int(min_hold_days),
+                "max_hold_days": int(max_hold_days_val),
+            }
+            st.download_button(
+                "Export Preset JSON",
+                data=json.dumps(preset_payload, indent=2).encode("utf-8"),
+                file_name="quantengine_preset.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+
+        st.markdown("---")
         run_btn = st.button("🚀  Run Strategy", use_container_width=True, type="primary")
 
     # ── MAIN AREA ──
@@ -884,6 +1000,33 @@ def main():
     # ══════════════════════════════════════════════════════════
     if mode == "Single Stock":
         if run_btn:
+            # Apply uploaded JSON preset overrides if present
+            preset = st.session_state.get("loaded_preset_v2")
+            if isinstance(preset, dict):
+                ma_fast = int(preset.get("ma_fast", ma_fast))
+                ma_slow = int(preset.get("ma_slow", ma_slow))
+                wt_mom = float(preset.get("wt_mom", wt_mom))
+                wt_mr = float(preset.get("wt_mr", wt_mr))
+                wt_vol = float(preset.get("wt_vol", wt_vol))
+                use_vol_sizing = bool(preset.get("use_vol_sizing", use_vol_sizing))
+                target_vol = float(preset.get("target_vol", target_vol))
+                max_position = float(preset.get("max_position", max_position))
+                regime_aware = bool(preset.get("regime_aware", regime_aware))
+                quality_filter = bool(preset.get("quality_filter", quality_filter))
+                initial_capital = float(preset.get("initial_capital", initial_capital))
+                slippage = int(preset.get("slippage", slippage))
+                commission = int(preset.get("commission", commission))
+                execution_timing = str(preset.get("execution_timing", execution_timing))
+                include_nse_charges = bool(preset.get("include_nse_charges", include_nse_charges))
+                integer_shares = bool(preset.get("integer_shares", integer_shares))
+                risk_free_rate = float(preset.get("risk_free_rate", risk_free_rate))
+                use_wilder_rsi = bool(preset.get("use_wilder_rsi", use_wilder_rsi))
+                check_intraday_stops = bool(preset.get("check_intraday_stops", check_intraday_stops))
+                atr_stop_mult_val = float(preset.get("atr_stop_mult", atr_stop_mult_val))
+                trailing_stop_val = float(preset.get("trailing_stop_pct", trailing_stop_val))
+                min_hold_days = int(preset.get("min_hold_days", min_hold_days))
+                max_hold_days_val = int(preset.get("max_hold_days", max_hold_days_val))
+
             config = BacktestConfig(
                 initial_capital=initial_capital,
                 target_vol=target_vol,
@@ -1050,13 +1193,17 @@ def main():
                     te = metrics.get("Tracking Error (%)", 0)
                     st.markdown(render_metric_card("Track. Error", f"{te:.1f}%", "metric-neutral"), unsafe_allow_html=True)
 
-            # Cost summary
-            cost_col1, cost_col2, cost_col3, _ = st.columns(4)
+            # Cost & Drawdown Duration summary
+            cost_col1, cost_col2, cost_col3, cost_col4 = st.columns(4)
             with cost_col1:
                 st.markdown(render_metric_card("Total Costs", f"₹{bt['total_costs']:,.0f}", "metric-negative"), unsafe_allow_html=True)
             with cost_col2:
                 cost_drag = bt['total_costs'] / config.initial_capital * 100
                 st.markdown(render_metric_card("Cost Drag", f"{cost_drag:.2f}%", "metric-negative"), unsafe_allow_html=True)
+            with cost_col3:
+                st.markdown(render_metric_card("Max DD Days", f"{metrics.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+            with cost_col4:
+                st.markdown(render_metric_card("Avg DD Days", f"{metrics.get('Avg Drawdown Days', 0):.1f}", "metric-neutral"), unsafe_allow_html=True)
 
             # Baseline comparison controls
             bcol1, bcol2, _ = st.columns([1, 1, 2])
@@ -1127,6 +1274,10 @@ def main():
                 with col_dd:
                     st.plotly_chart(plot_drawdown(bt["equity"]), use_container_width=True)
                 st.plotly_chart(plot_monthly_returns(bt["equity"]), use_container_width=True)
+                st.plotly_chart(
+                    plot_rolling_risk(res["strat_returns"], res.get("bench_returns")),
+                    use_container_width=True,
+                )
 
             with tabs[2]:
                 st.markdown("""<div class="explain-box">
@@ -1302,6 +1453,9 @@ def main():
                     wf_fig = plot_walk_forward_results(wf_results)
                     if wf_fig:
                         st.plotly_chart(wf_fig, use_container_width=True)
+                    wf_eq_fig = plot_walk_forward_equity(wf_results, config.initial_capital)
+                    if wf_eq_fig:
+                        st.plotly_chart(wf_eq_fig, use_container_width=True)
 
                     wm1, wm2, wm3, wm4 = st.columns(4)
                     wm1.metric("Avg OOS Sharpe", f"{wf_results['avg_oos_sharpe']:.2f}")
@@ -1636,14 +1790,38 @@ def main():
 
             port_bt = res.get("port_bt")
             if port_bt and "error" not in port_bt:
-                pm = port_bt.get("metrics", {})
+                pm = dict(port_bt.get("metrics", {}))
+                nifty_bench = None
+                nifty_df = fetch_data(BENCHMARK_TICKER, period)
+                if not nifty_df.empty:
+                    common_idx = port_bt["equity"].index.intersection(nifty_df.index)
+                    if len(common_idx) > 10:
+                        nifty_slice = nifty_df.loc[common_idx, "Close"].copy()
+                        nifty_bench = nifty_slice / nifty_slice.iloc[0] * alloc_capital
+                        pm = compute_metrics(
+                            port_bt["equity"].loc[common_idx],
+                            initial_capital=alloc_capital,
+                            benchmark_returns=nifty_bench.pct_change().dropna(),
+                            risk_free_rate=risk_free_rate,
+                        )
                 st.markdown("##### Historical Weighted Portfolio Backtest")
                 p1, p2, p3, p4 = st.columns(4)
                 p1.metric("Portfolio Return", f"{pm.get('Total Return (%)', 0):+.1f}%")
                 p2.metric("Portfolio Sharpe", f"{pm.get('Sharpe Ratio', 0):.2f}")
                 p3.metric("Portfolio Max DD", f"{pm.get('Max Drawdown (%)', 0):.1f}%")
                 p4.metric("Rebalances", f"{port_bt.get('n_rebalances', 0)}")
-                st.plotly_chart(plot_equity_curve(port_bt["equity"]), use_container_width=True)
+                if "Alpha (ann.)" in pm:
+                    pb1, pb2, pb3, pb4 = st.columns(4)
+                    pb1.metric("Beta vs Nifty 50", f"{pm.get('Beta', 0):.2f}")
+                    pb2.metric("Alpha vs Nifty 50", f"{pm.get('Alpha (ann.)', 0):+.2f}%")
+                    pb3.metric("Info Ratio", f"{pm.get('Information Ratio', 0):.2f}")
+                    pb4.metric("Max DD Days", f"{pm.get('Max Drawdown Days', 0)}")
+                peq_col, pdd_col = st.columns([1, 1])
+                with peq_col:
+                    st.plotly_chart(plot_equity_curve(port_bt["equity"], nifty_bench), use_container_width=True)
+                with pdd_col:
+                    st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
+                st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
 
             # Regime summary across universe
             st.markdown('<div class="section-title">🌡️ Universe Regime Summary</div>', unsafe_allow_html=True)

@@ -7,6 +7,7 @@ import pytest
 from quant_engine import (
     STOCK_SECTORS,
     STOCK_UNIVERSE,
+    UNIVERSE_PRESETS,
     BacktestConfig,
     apply_sector_cap,
     bootstrap_sharpe_ci,
@@ -172,6 +173,14 @@ def test_metrics_aligned_alpha_and_significance_tests():
     assert "Sharpe Ratio" in metrics
     assert "Alpha (ann.)" in metrics
     assert "Beta" in metrics
+    assert metrics["Max Drawdown Days"] == 0
+
+    # Verify drawdown duration on a series with an underwater dip and recovery
+    dip_eq = pd.Series([100.0, 110.0, 99.0, 95.0, 105.0, 112.0, 110.0, 115.0], index=dates[:8])
+    dip_m = compute_metrics(dip_eq)
+    assert dip_m["Max Drawdown Days"] == 3
+    assert dip_m["Avg Drawdown Days"] == 2.0
+    assert len(UNIVERSE_PRESETS["All 20 NSE Large-Cap"]) == 20
 
     strat_rets = strat_eq.pct_change().dropna()
     boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=300, block_size=5, risk_free_rate=0.065, n_trials=3, seed=42)
