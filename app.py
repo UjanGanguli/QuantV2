@@ -395,6 +395,14 @@ def sync_preset_to_session_state(preset: dict) -> None:
         st.session_state["w_run_wf"] = bool(preset["run_wf"])
     if "wf_folds" in preset:
         st.session_state["w_wf_folds"] = _clamp_int(preset["wf_folds"], 3, 8)
+    if "wf_train_pct" in preset:
+        val = float(preset["wf_train_pct"])
+        pct = val if val > 1.0 else val * 100.0
+        st.session_state["w_wf_train_pct_num"] = _clamp_int(round(pct / 5.0) * 5, 50, 85)
+    if preset.get("wf_objective") in ("sharpe", "calmar", "total_return"):
+        st.session_state["w_wf_objective"] = preset["wf_objective"]
+    if "short_borrow_bps" in preset:
+        st.session_state["w_short_borrow_bps"] = _clamp_int(round(float(preset["short_borrow_bps"]) / 25.0) * 25, 0, 500)
     if "run_sig_test" in preset:
         st.session_state["w_run_sig_test"] = bool(preset["run_sig_test"])
 
@@ -445,6 +453,9 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
         ("cs_regime_scale", bool),
         ("period", str),
         ("wf_folds", int),
+        ("wf_train_pct", float),
+        ("wf_objective", str),
+        ("short_borrow_bps", float),
     ):
         if key in preset and preset[key] is not None:
             out[key] = caster(preset[key])
@@ -656,6 +667,7 @@ def main():
             run_long_short = bool(st.session_state.get("w_run_long_short", True))
             bottom_n = int(st.session_state.get("w_bottom_n", 5))
             rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
+            short_borrow_bps = float(st.session_state.get("w_short_borrow_bps", 100))
             run_ic = bool(st.session_state.get("w_run_ic", True))
             cs_regime_scale = bool(st.session_state.get("w_cs_regime_scale", False))
         else:
@@ -694,9 +706,13 @@ def main():
             if run_long_short:
                 bottom_n = st.slider("Short Bottom N", 3, 10, 5, key="w_bottom_n")
                 rebal_freq = st.slider("Rebalance Frequency (days)", 5, 60, 20, key="w_rebal_freq")
+                short_borrow_bps = float(st.slider(
+                    "Short Borrow Cost (bps/yr)", 0, 500, 100, 25, key="w_short_borrow_bps",
+                ))
             else:
                 bottom_n = int(st.session_state.get("w_bottom_n", 5))
                 rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
+                short_borrow_bps = float(st.session_state.get("w_short_borrow_bps", 100))
             run_ic = st.toggle("Information Coefficient Analysis", value=True, key="w_run_ic")
             cs_regime_scale = st.toggle("Regime Exposure Scaling", value=False, key="w_cs_regime_scale")
             selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
@@ -780,8 +796,14 @@ def main():
                 run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
                 if run_wf:
                     wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
+                    wf_train_pct = st.slider("Train Split (%)", 50, 85, 70, 5, key="w_wf_train_pct_num") / 100.0
+                    wf_objective = st.selectbox(
+                        "Optimize Metric", ["sharpe", "calmar", "total_return"], key="w_wf_objective",
+                    )
                 else:
                     wf_folds = int(st.session_state.get("w_wf_folds", 5))
+                    wf_train_pct = st.session_state.get("w_wf_train_pct_num", 70) / 100.0
+                    wf_objective = str(st.session_state.get("w_wf_objective", "sharpe"))
 
                 run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
 
@@ -855,6 +877,9 @@ def main():
                     "random_seed": int(random_seed),
                     "run_wf": bool(run_wf),
                     "wf_folds": int(wf_folds),
+                    "wf_train_pct": float(wf_train_pct),
+                    "wf_objective": wf_objective,
+                    "short_borrow_bps": float(short_borrow_bps),
                     "run_sig_test": bool(run_sig_test),
                 }
                 st.download_button(
@@ -963,6 +988,7 @@ def main():
         "run_long_short": run_long_short,
         "bottom_n": bottom_n,
         "rebal_freq": rebal_freq,
+        "short_borrow_bps": short_borrow_bps,
         "run_ic": run_ic,
         "cs_regime_scale": cs_regime_scale,
         "ma_fast": ma_fast,
@@ -1005,6 +1031,8 @@ def main():
             run_btn=run_btn,
             run_wf=run_wf,
             wf_folds=wf_folds,
+            wf_train_pct=wf_train_pct,
+            wf_objective=wf_objective,
             run_sig_test=run_sig_test,
             benchmark_choice=benchmark_choice,
             slippage=slippage,

@@ -35,6 +35,7 @@ from quant_engine import (
     compute_factor_correlations,
     compute_features,
     compute_metrics,
+    compute_top_drawdowns,
     cost_sensitivity_analysis,
     detect_regime,
     find_breakeven_cost,
@@ -57,6 +58,8 @@ def handle_single_stock_mode(
     slippage: int,
     commission: int,
     random_seed: int,
+    wf_train_pct: float = 0.7,
+    wf_objective: str = "sharpe",
 ) -> bool:
     """Execute Single-Stock backtest on run and render stored results.
 
@@ -164,8 +167,14 @@ def handle_single_stock_mode(
 
         wf_results = None
         if run_wf:
-            with st.spinner(f"Running {wf_folds}-fold walk-forward validation..."):
-                wf_results = run_walk_forward(signal_df, config, n_folds=wf_folds)
+            with st.spinner(f"Running {wf_folds}-fold walk-forward validation ({wf_objective})..."):
+                wf_results = run_walk_forward(
+                    signal_df,
+                    config,
+                    n_folds=wf_folds,
+                    train_pct=wf_train_pct,
+                    objective=wf_objective,
+                )
 
         sig_results = None
         perm_results = None
@@ -424,6 +433,15 @@ def _render_single_stock_results(
             plot_rolling_risk(res["strat_returns"], res.get("bench_returns")),
             use_container_width=True,
         )
+        dd_episodes = compute_top_drawdowns(bt["equity"], top_k=5)
+        if not dd_episodes.empty:
+            st.markdown("##### Top Drawdown Episodes")
+            st.dataframe(
+                dd_episodes,
+                use_container_width=True,
+                hide_index=True,
+                column_config={"Depth (%)": st.column_config.NumberColumn(format="%.2f%%")},
+            )
         eq_export_df = pd.DataFrame({
             "equity": bt["equity"],
             "daily_return_pct": bt["equity"].pct_change().fillna(0.0) * 100.0,
