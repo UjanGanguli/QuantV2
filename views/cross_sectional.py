@@ -8,6 +8,7 @@ from charts import (
     CHART_LAYOUT,
     plot_drawdown,
     plot_equity_curve,
+    plot_holdings_correlation,
     plot_long_short_equity,
     plot_ls_monthly_returns,
     plot_monthly_returns,
@@ -367,6 +368,12 @@ def _render_cross_sectional_results(
                     showlegend=True,
                 )
                 st.plotly_chart(fig, use_container_width=True)
+
+            if len(weights) >= 2 and res.get("universe_data"):
+                st.plotly_chart(
+                    plot_holdings_correlation(res["universe_data"], list(weights.keys())),
+                    use_container_width=True,
+                )
         else:
             st.info("No positive weights generated under current constraints.")
 
@@ -428,9 +435,28 @@ def _render_cross_sectional_results(
                 with pb3:
                     st.markdown(render_metric_card("Info Ratio", f"{pm.get('Information Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
 
+            ew_equity = None
+            u_data = res.get("universe_data") or {}
+            if u_data:
+                ew_mat = pd.DataFrame({
+                    t: df["Close"].pct_change()
+                    for t, df in u_data.items() if "Close" in df.columns
+                }).reindex(port_bt["equity"].index)
+                if not ew_mat.empty:
+                    ew_rets = ew_mat.mean(axis=1).fillna(0.0)
+                    ew_equity = alloc_capital * (1.0 + ew_rets).cumprod()
+
             peq_col, pdd_col = st.columns([1, 1])
             with peq_col:
-                st.plotly_chart(plot_equity_curve(port_bt["equity"], nifty_bench), use_container_width=True)
+                st.plotly_chart(
+                    plot_equity_curve(
+                        port_bt["equity"],
+                        nifty_bench,
+                        baseline_equity=ew_equity,
+                        baseline_label="Universe Equal-Weight",
+                    ),
+                    use_container_width=True,
+                )
             with pdd_col:
                 st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
             st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
