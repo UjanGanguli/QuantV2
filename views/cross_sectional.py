@@ -21,6 +21,7 @@ from quant_engine import (
     STOCK_UNIVERSE,
     compute_metrics,
     compute_rolling_ic,
+    compute_top_drawdowns,
     construct_portfolio_weights,
     preprocess_universe,
     rank_universe_cross_sectional,
@@ -53,6 +54,7 @@ def handle_cross_sectional_mode(
         run_long_short = p["run_long_short"]
         bottom_n = p["bottom_n"]
         rebal_freq = p["rebal_freq"]
+        short_borrow_bps = float(p.get("short_borrow_bps", 100.0))
         run_ic = p["run_ic"]
         cs_regime_scale = p["cs_regime_scale"]
         use_vol_sizing = p["use_vol_sizing"]
@@ -68,6 +70,8 @@ def handle_cross_sectional_mode(
         initial_capital = p["initial_capital"]
         slippage = p["slippage"]
         commission = p["commission"]
+        execution_timing = str(p.get("execution_timing", "next_open"))
+        include_nse_charges = bool(p.get("include_nse_charges", False))
         risk_free_rate = p["risk_free_rate"]
         use_wilder_rsi = p["use_wilder_rsi"]
 
@@ -128,6 +132,8 @@ def handle_cross_sectional_mode(
                 max_leverage=max_position,
                 regime_scale=cs_regime_scale,
                 rank_buffer=rank_buffer,
+                execution_timing=execution_timing,
+                include_nse_charges=include_nse_charges,
             )
 
         ic_results = None
@@ -147,7 +153,9 @@ def handle_cross_sectional_mode(
                     universe_data, ma_fast, ma_slow, (wt_mom, wt_mr, wt_vol),
                     top_n, bottom_n, rebal_freq, initial_capital,
                     quality_filter=quality_filter, regime_aware=regime_aware,
-                    cost_bps=slippage + commission, rank_buffer=rank_buffer,
+                    cost_bps=slippage + commission,
+                    short_borrow_bps_pa=short_borrow_bps,
+                    rank_buffer=rank_buffer,
                     preprocessed_universe=preprocessed,
                     use_wilder_rsi=use_wilder_rsi,
                 )
@@ -162,6 +170,9 @@ def handle_cross_sectional_mode(
             "ma_fast": int(ma_fast),
             "ma_slow": int(ma_slow),
             "cost_bps": int(slippage) + int(commission),
+            "execution_timing": execution_timing,
+            "include_nse_charges": include_nse_charges,
+            "short_borrow_bps": short_borrow_bps,
             "use_wilder_rsi": bool(use_wilder_rsi),
             "cs_regime_scale": bool(cs_regime_scale),
             "rank_buffer": int(rank_buffer),
@@ -427,6 +438,15 @@ def _render_cross_sectional_results(
                 roll_win = 60 if len(port_bt["returns"]) >= 65 else 20
                 bench_rets = nifty_bench.pct_change().dropna() if nifty_bench is not None else None
                 st.plotly_chart(plot_rolling_risk(port_bt["returns"], bench_rets, window=roll_win), use_container_width=True)
+            port_dd_episodes = compute_top_drawdowns(port_bt["equity"], top_k=5)
+            if not port_dd_episodes.empty:
+                st.markdown("##### Top Portfolio Drawdown Episodes")
+                st.dataframe(
+                    port_dd_episodes,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={"Depth (%)": st.column_config.NumberColumn(format="%.2f%%")},
+                )
             port_eq_export = pd.DataFrame({
                 "equity": port_bt["equity"],
                 "daily_return_pct": port_bt["returns"] * 100.0,

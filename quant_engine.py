@@ -735,6 +735,21 @@ def _score_sharpe(equity: pd.Series) -> float:
     return float(np.sqrt(252) * returns.mean() / returns.std())
 
 
+def _score_wf_equity(equity: pd.Series, objective: str = "sharpe") -> float:
+    returns = equity.pct_change().dropna()
+    if len(returns) < 5 or equity.iloc[0] <= 0:
+        return -999.0
+    if objective == "total_return":
+        return float(equity.iloc[-1] / equity.iloc[0] - 1.0)
+    if objective == "calmar":
+        total_ret = equity.iloc[-1] / equity.iloc[0] - 1.0
+        n_years = max(len(returns) / 252.0, 0.01)
+        cagr = (1.0 + total_ret) ** (1.0 / n_years) - 1.0
+        max_dd = float((equity / equity.cummax() - 1.0).min())
+        return float(cagr / abs(max_dd)) if max_dd < 0 else float(cagr)
+    return _score_sharpe(equity)
+
+
 def run_walk_forward(
     df: pd.DataFrame,
     config: BacktestConfig,
@@ -742,6 +757,7 @@ def run_walk_forward(
     train_pct: float = 0.7,
     params_to_test: Optional[dict] = None,
     min_trades: int = 2,
+    objective: str = "sharpe",
 ) -> dict:
     """
     Split data into rolling folds, optimize strategy exit/risk parameters on
@@ -799,7 +815,7 @@ def run_walk_forward(
                 for rsi_th in rsi_candidates:
                     cand_cfg = replace(best_cfg, exit_mc_threshold=mc_th, rsi_exit=rsi_th)
                     train_bt = run_backtest(train_data, cand_cfg)
-                    score = _score_sharpe(train_bt["equity"])
+                    score = _score_wf_equity(train_bt["equity"], objective=objective)
                     n_entries = sum(1 for t in train_bt["trades"] if t["type"] == "BUY")
                     if score > fallback_score:
                         fallback_score = score
@@ -1353,6 +1369,59 @@ def compute_metrics(
     return metrics
 
 
+def compute_top_drawdowns(equity: pd.Series, top_k: int = 5) -> pd.DataFrame:
+    """Identify the top-K worst underwater drawdown episodes with peak, trough, recovery, and duration."""
+    if equity is None or len(equity) < 2:
+        return pd.DataFrame(columns=["Peak Date", "Trough Date", "Recovery Date", "Depth (%)", "Duration (bars)"])
+
+    peak_series = equity.cummax()
+    dd = equity / peak_series - 1.0
+    episodes = []
+    in_ep = False
+    peak_idx = equity.index[0]
+    trough_idx = equity.index[0]
+    min_dd = 0.0
+    dur = 0
+
+    for idx, val in dd.items():
+        if val < 0:
+            if not in_ep:
+                in_ep = True
+                pos = equity.index.get_loc(idx)
+                peak_idx = equity.index[max(0, int(pos) - 1)] if isinstance(pos, int) else idx
+                trough_idx = idx
+                min_dd = float(val)
+                dur = 1
+            else:
+                dur += 1
+                if float(val) < min_dd:
+                    min_dd = float(val)
+                    trough_idx = idx
+        elif in_ep:
+            episodes.append({
+                "Peak Date": peak_idx.strftime("%Y-%m-%d") if hasattr(peak_idx, "strftime") else str(peak_idx),
+                "Trough Date": trough_idx.strftime("%Y-%m-%d") if hasattr(trough_idx, "strftime") else str(trough_idx),
+                "Recovery Date": idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx),
+                "Depth (%)": round(min_dd * 100.0, 2),
+                "Duration (bars)": dur,
+            })
+            in_ep = False
+
+    if in_ep:
+        episodes.append({
+            "Peak Date": peak_idx.strftime("%Y-%m-%d") if hasattr(peak_idx, "strftime") else str(peak_idx),
+            "Trough Date": trough_idx.strftime("%Y-%m-%d") if hasattr(trough_idx, "strftime") else str(trough_idx),
+            "Recovery Date": "Ongoing",
+            "Depth (%)": round(min_dd * 100.0, 2),
+            "Duration (bars)": dur,
+        })
+
+    if not episodes:
+        return pd.DataFrame(columns=["Peak Date", "Trough Date", "Recovery Date", "Depth (%)", "Duration (bars)"])
+
+    return pd.DataFrame(episodes).sort_values("Depth (%)").head(top_k).reset_index(drop=True)
+
+
 # ------------------------------------------------------------------
 # INFORMATION COEFFICIENT (IC) ANALYSIS
 # ------------------------------------------------------------------
@@ -1729,6 +1798,8 @@ def run_portfolio_backtest(
     max_leverage: float = 1.0,
     regime_scale: bool = False,
     rank_buffer: int = 0,
+    execution_timing: str = "close",
+    include_nse_charges: bool = False,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1832,9 +1903,20 @@ def run_portfolio_backtest(
         target_sum = sum(scaled_w.values())
 
         all_tickers = set(prev_weights) | set(scaled_w)
-        turnover = 0.5 * sum(abs(scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
+        buy_turn = sum(max(0.0, scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
+        sell_turn = sum(max(0.0, prev_weights.get(t, 0.0) - scaled_w.get(t, 0.0)) for t in all_tickers)
+        turnover = 0.5 * (buy_turn + sell_turn)
         prev_weights = scaled_w
-        rebal_cost = turnover * 2.0 * (cost_bps / 10000.0)
+        rebal_cost = (
+            estimate_execution_cost(
+                buy_turn, adv=0.0, atr_pct=0.0, base_slippage_bps=0.0,
+                commission_bps=cost_bps, include_nse_charges=include_nse_charges, side="BUY",
+            )
+            + estimate_execution_cost(
+                sell_turn, adv=0.0, atr_pct=0.0, base_slippage_bps=0.0,
+                commission_bps=cost_bps, include_nse_charges=include_nse_charges, side="SELL",
+            )
+        )
 
         rebalance_log.append({
             "date": rebal_date.strftime("%Y-%m-%d"),
@@ -1851,7 +1933,10 @@ def run_portfolio_backtest(
             for t, w in scaled_w.items():
                 df = processed[t]
                 if d0 in df.index and d1 in df.index:
-                    r = float(df.loc[d1, "Close"] / df.loc[d0, "Close"] - 1.0)
+                    if day_offset == 0 and execution_timing == "next_open" and float(df.loc[d1, "Open"]) > 0:
+                        r = float(df.loc[d1, "Close"] / df.loc[d1, "Open"] - 1.0)
+                    else:
+                        r = float(df.loc[d1, "Close"] / df.loc[d0, "Close"] - 1.0)
                     day_ret += w * r
                     valid_w += w
             if valid_w > 0:
