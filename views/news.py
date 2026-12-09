@@ -1,5 +1,7 @@
 """Stock market and category news views for QuantEngine v2."""
 
+import re
+from datetime import datetime, timezone
 from typing import List, Optional
 
 import pandas as pd
@@ -12,6 +14,29 @@ from data_layer import (
 )
 from quant_engine import STOCK_UNIVERSE, normalize_nse_ticker
 from views.helpers import render_metric_card
+
+_POSITIVE_TERMS = {
+    "rally", "rallies", "surge", "surges", "gain", "gains", "beat", "beats",
+    "upgrade", "upgrades", "record", "growth", "profit", "profits", "bullish",
+    "strong", "outperform", "boom", "rebound", "inflows", "jump", "jumps",
+}
+_NEGATIVE_TERMS = {
+    "fall", "falls", "drop", "drops", "slump", "slumps", "loss", "losses",
+    "cut", "cuts", "downgrade", "downgrades", "crisis", "warn", "warns",
+    "decline", "declines", "bearish", "weak", "crash", "outflows", "risk",
+}
+
+
+def classify_headline_tone(title: str, summary: str = "") -> str:
+    """Classify headline tone as Positive, Negative, or Neutral using financial keywords."""
+    tokens = set(re.findall(r"[a-z]+", f"{title} {summary}".lower()))
+    pos_hits = len(tokens & _POSITIVE_TERMS)
+    neg_hits = len(tokens & _NEGATIVE_TERMS)
+    if pos_hits > neg_hits:
+        return "Positive"
+    if neg_hits > pos_hits:
+        return "Negative"
+    return "Neutral"
 
 
 def _format_source_label(source_ticker: str) -> str:
@@ -30,6 +55,7 @@ def render_news_cards(
         return
 
     for item in articles:
+        tone = item.get("tone") or classify_headline_tone(item.get("title", ""), item.get("summary", ""))
         with st.container(border=True):
             header_col, link_col = st.columns([5, 1])
             with header_col:
@@ -39,9 +65,9 @@ def render_news_cards(
                     item.get("publisher", "Yahoo Finance"),
                     item.get("published_at", "Recent"),
                     item.get("category", "Market News"),
+                    source_name,
+                    f"Tone: {tone}",
                 ]
-                if source_name:
-                    meta_parts.append(source_name)
                 st.caption(" | ".join(p for p in meta_parts if p))
                 summary = item.get("summary", "").strip()
                 if summary:
@@ -54,6 +80,7 @@ def render_news_cards(
     export_rows = [
         {
             "title": a.get("title", ""),
+            "tone": a.get("tone") or classify_headline_tone(a.get("title", ""), a.get("summary", "")),
             "category": a.get("category", ""),
             "publisher": a.get("publisher", ""),
             "published_at": a.get("published_at", ""),
@@ -83,6 +110,7 @@ def handle_market_news_mode(
     custom_tickers_raw: str = "",
     keyword_query: str = "",
     max_articles: int = 20,
+    recency: str = "All",
 ) -> None:
     """Render the dedicated Stock Market & Category News section."""
     st.markdown('<div class="section-title">Stock Market & Category News</div>', unsafe_allow_html=True)
@@ -129,6 +157,12 @@ def handle_market_news_mode(
         if parsed:
             custom_tickers = list(dict.fromkeys(parsed))
 
+    if custom_tickers:
+        st.info(
+            f"Custom ticker filter active ({', '.join(custom_tickers)}) — "
+            "category pills are bypassed until you clear the tickers filter."
+        )
+
     with st.spinner("Fetching market headlines..."):
         if custom_tickers:
             articles: List[dict] = []
@@ -144,6 +178,14 @@ def handle_market_news_mode(
         else:
             articles = fetch_category_news(category, limit=max_articles)
 
+    if recency in ("Last 24h", "Last 7d"):
+        window_secs = 86400.0 if recency == "Last 24h" else 7 * 86400.0
+        cutoff_ts = datetime.now(timezone.utc).timestamp() - window_secs
+        articles = [
+            a for a in articles
+            if a.get("published_ts", 0.0) <= 0.0 or a.get("published_ts", 0.0) >= cutoff_ts
+        ]
+
     kw = keyword_query.strip().lower()
     if kw:
         articles = [
@@ -153,6 +195,9 @@ def handle_market_news_mode(
             or kw in a.get("publisher", "").lower()
             or kw in a.get("category", "").lower()
         ]
+
+    for a in articles:
+        a["tone"] = classify_headline_tone(a.get("title", ""), a.get("summary", ""))
 
     publishers = len({a.get("publisher", "") for a in articles if a.get("publisher")})
     categories_hit = len({a.get("category", "") for a in articles if a.get("category")})
