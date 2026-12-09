@@ -31,9 +31,11 @@ from quant_engine import (
 )
 from views import (
     handle_cross_sectional_mode,
+    handle_finance_glossary_mode,
     handle_market_news_mode,
     handle_single_stock_mode,
 )
+from views.glossary import GLOSSARY_CATEGORIES
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -269,7 +271,7 @@ def sync_preset_to_session_state(preset: dict) -> None:
     if not isinstance(preset, dict):
         return
 
-    if preset.get("mode") in ("Single Stock", "Cross-Sectional", "Market News"):
+    if preset.get("mode") in ("Single Stock", "Cross-Sectional", "Market News", "Finance Glossary"):
         st.session_state["w_mode"] = preset["mode"]
     if "selected_ticker" in preset:
         t = str(preset["selected_ticker"])
@@ -565,7 +567,12 @@ def main():
         st.markdown('<div class="sub-header">production-grade strategy lab</div>', unsafe_allow_html=True)
         st.markdown("---")
 
-        mode = st.radio("Mode", ["Single Stock", "Cross-Sectional", "Market News"], horizontal=True, key="w_mode")
+        mode = st.radio(
+            "Mode",
+            ["Single Stock", "Cross-Sectional", "Market News", "Finance Glossary"],
+            horizontal=True,
+            key="w_mode",
+        )
 
         news_cat_options = ["India Equities & Indices", "All Categories"] + [
             k for k in NEWS_CATEGORIES.keys() if k != "India Equities & Indices"
@@ -574,9 +581,22 @@ def main():
         news_tickers_raw = ""
         news_keyword = ""
         news_limit = 20
+        news_recency = "All"
+        glossary_topic = "All Topics"
         run_btn = False
 
-        if mode == "Market News":
+        if mode == "Finance Glossary":
+            st.markdown("##### Glossary Settings")
+            glossary_topic = st.selectbox(
+                "Topic",
+                options=GLOSSARY_CATEGORIES,
+                key="w_glossary_topic",
+                on_change=lambda: st.session_state.update(
+                    {"w_glossary_topic_pills": st.session_state.get("w_glossary_topic")}
+                ),
+            )
+            st.caption("Search any term or export the full glossary CSV from the main view.")
+        elif mode == "Market News":
             st.markdown("##### News Feed Settings")
             news_category = st.selectbox(
                 "Category",
@@ -585,6 +605,11 @@ def main():
                 on_change=lambda: st.session_state.update(
                     {"w_news_category_pills": st.session_state.get("w_news_category")}
                 ),
+            )
+            news_recency = st.selectbox(
+                "Recency",
+                options=["All", "Last 24h", "Last 7d"],
+                key="w_news_recency",
             )
             news_tickers_raw = st.text_input(
                 "Filter by Tickers (optional)",
@@ -677,7 +702,7 @@ def main():
             selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
             benchmark_choice = st.session_state.get("w_benchmark_choice", "Buy & Hold (Stock)")
 
-        if mode != "Market News":
+        if mode in ("Single Stock", "Cross-Sectional"):
             st.markdown("##### Data Period")
             use_custom_dates = st.toggle("Custom Date Range", value=False, key="w_use_custom_dates")
             if use_custom_dates:
@@ -860,12 +885,18 @@ def main():
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
     st.markdown('<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
 
+    if mode == "Finance Glossary":
+        handle_finance_glossary_mode(selected_category=glossary_topic)
+        _render_disclaimer()
+        return
+
     if mode == "Market News":
         handle_market_news_mode(
             category=news_category,
             custom_tickers_raw=news_tickers_raw,
             keyword_query=news_keyword,
             max_articles=news_limit,
+            recency=news_recency,
         )
         _render_disclaimer()
         return
