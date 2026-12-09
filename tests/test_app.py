@@ -420,6 +420,38 @@ def test_finance_glossary_mode_renders_and_filters():
     assert not any("MACD Histogram" in m.value for m in at.markdown)
 
 
+def test_holdings_correlation_plot_and_wf_sidebar_controls():
+    import numpy as np
+    import pandas as pd
+
+    from charts import plot_holdings_correlation
+
+    rng = np.random.default_rng(42)
+    dates = pd.bdate_range("2024-01-01", periods=80)
+    universe = {}
+    for idx, ticker in enumerate(["RELIANCE.NS", "TCS.NS", "INFY.NS"]):
+        rets = rng.normal(0.0005 * (idx + 1), 0.015, size=len(dates))
+        close = 100.0 * np.cumprod(1.0 + rets)
+        universe[ticker] = pd.DataFrame({"Close": close}, index=dates)
+
+    fig = plot_holdings_correlation(universe, ["RELIANCE.NS", "TCS.NS", "INFY.NS"], window=60)
+    assert len(fig.data) == 1
+    assert len(fig.data[0].z) == 3
+    for i in range(3):
+        assert fig.data[0].z[i][i] == 1.0
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=20)
+    assert not at.exception
+    assert not at.error
+    at.sidebar.toggle(key="w_run_wf").set_value(True).run(timeout=20)
+    at.sidebar.slider(key="w_wf_train_pct_num").set_value(60).run(timeout=20)
+    at.sidebar.selectbox(key="w_wf_objective").set_value("calmar").run(timeout=20)
+    assert not at.exception
+    assert not at.error
+
+
 def test_no_emojis_or_pictographs_in_repo_files():
     repo_root = Path(__file__).resolve().parent.parent
     scan_exts = {".py", ".md", ".yml", ".yaml", ".json", ".toml", ".txt", ".cfg"}

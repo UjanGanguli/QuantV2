@@ -97,9 +97,9 @@ The interactive dashboard will open in your browser at `http://localhost:8501`.
 ### Running Tests
 
 ```bash
-python -m ruff check quant_engine.py app.py tests/
-python -m py_compile quant_engine.py app.py
-python -m pytest -v
+python -m ruff check .
+python -m py_compile quant_engine.py app.py charts.py data_layer.py views/__init__.py views/helpers.py views/single_stock.py views/cross_sectional.py views/news.py views/glossary.py
+python -m pytest -v --cov=. --cov-report=term-missing
 ```
 
 ## Quantitative Methodology
@@ -123,30 +123,30 @@ Each bar receives a graded score across Momentum, Mean Reversion, and Volume Bre
 
 In **Single Stock** mode, results are organized across 11 tabs:
 1. **Price & Signals**: Candlestick chart with MAs, Bollinger Bands, and buy/sell markers.
-2. **Equity & Drawdown**: Strategy vs. Stock Buy & Hold or Nifty 50 (`^NSEI`) benchmark, optional pinned Baseline overlay, drawdown curve, and monthly returns.
+2. **Equity & Drawdown**: Strategy vs. Stock Buy & Hold or Nifty 50 (`^NSEI`) benchmark, optional pinned Baseline overlay, drawdown curve, top drawdown episodes table, and monthly returns.
 3. **Regime Analysis**: Trend and volatility regime timeline with current regime confidence and day counts.
 4. **Monte Carlo**: Configurable 10-90 day bootstrapped forward price projection cone.
 5. **Factor Analysis**: Factor score heatmap and active-day counts per factor.
 6. **Factor Correlations**: Pairwise Spearman correlation matrix and 60-day rolling factor correlations.
 7. **Cost Sensitivity**: Sharpe and return sweep across 11 cost levels (0-100 bps), breakeven cost, and CSV export.
-8. **Walk-Forward**: Rolling fold out-of-sample equity, selected parameters per fold, Sharpe stability, and summary table.
+8. **Walk-Forward**: Configurable train/test split and objective (`sharpe`, `calmar`, `total_return`), rolling fold out-of-sample equity, selected parameters per fold, Sharpe stability, and summary table.
 9. **Significance Tests**: Block-bootstrap Sharpe CI, Deflated Sharpe p-value, and alpha permutation test.
-10. **Trade Log**: Round-trip summary, exit reasons, regime-level P&L breakdown, and CSV/JSON export.
+10. **Trade Log**: Round-trip summary, exit-reason breakdown table, regime-level P&L breakdown, and CSV/JSON export.
 11. **How It Works**: Built-in strategy and metric documentation.
 
 In **Cross-Sectional** mode, results are organized into four focused tabs (`Universe & Allocation`, `Weighted Portfolio`, `IC & Regimes`, `Long-Short Backtest`):
 - Ranked universe table with sector labels and CSV export
-- Portfolio allocation weights (`inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity`), sector exposure table, and CSV export
-- Historical weighted portfolio backtest equity, drawdown, summary metrics (including VaR/CVaR and average exposure), optional volatility targeting / regime exposure scaling, and equity/rebalance CSV exports
+- Portfolio allocation weights (`inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity`), sector exposure table, 120-day holdings return correlation heatmap, and CSV export
+- Historical weighted portfolio backtest equity vs. `Universe Equal-Weight` baseline, top drawdown episodes, summary metrics (including VaR/CVaR and average exposure), `execution_timing` / `include_nse_charges` toggles, optional volatility targeting / regime exposure scaling, and equity/rebalance CSV exports
 - Universe regime summary and skipped-ticker warnings
 - Rolling Information Coefficient (5d, 10d, 20d) with Newey-West HAC t-statistics
-- Dollar-neutral Long-Short backtest with turnover costs, short-borrow drag, rank hysteresis buffer, and rebalance log CSV export
+- Dollar-neutral Long-Short backtest with turnover costs, configurable annualized short-borrow cost (`bps/yr`), rank hysteresis buffer, and rebalance log CSV export
 
 ## Configuration Parameters
 
 | Parameter | Default | Range / Options | Description |
 |-----------|---------|-----------------|-------------|
-| Mode | `Single Stock` | `Single Stock`, `Cross-Sectional` | Analysis workflow |
+| Mode | `Single Stock` | `Single Stock`, `Cross-Sectional`, `Market News`, `Finance Glossary` | Analysis, news, or learning workflow |
 | Data Period | `5y` | `1y`, `2y`, `5y` or Custom Dates | Historical lookback window or custom start/end dates |
 | Fast / Slow MA | `20` / `50` | `5`-`50` / `20`-`200` | Simple moving average windows |
 | Factor Weights | `1.0` each | `0.0` - `2.0` | Momentum, Mean Reversion, Volume Breakout |
@@ -157,9 +157,11 @@ In **Cross-Sectional** mode, results are organized into four focused tabs (`Univ
 | Risk-Free Rate | `6.5%` | `0.0%` - `10.0%` | Annualized rate for Sharpe, Sortino, and Alpha |
 | ATR Stop / Trailing Stop | `2.5` / `0%` | `0-6` / `0%-25%` | Stop-loss controls (`0` disables) |
 | Min / Max Holding Bars | `0` / `0` | `0-60` / `0-252` | Holding duration bounds (`0` disables) |
+| Walk-Forward Split / Objective | `70%` / `sharpe` | `50%-85%` / `sharpe`, `calmar`, `total_return` | Train window fraction and optimization target |
 | Weighting Method (CS) | `inverse_vol` | `inverse_vol`, `equal_weight`, `signal_weighted`, `min_variance`, `risk_parity` | Portfolio construction scheme |
 | Max Sector Weight (CS) | `50%` | `25%` - `100%` | Maximum aggregate weight per sector |
 | Rank Hysteresis Buffer (CS) | `2` | `0` - `5` | Rank buffer to reduce L/S rebalance turnover |
+| Short Borrow Cost (CS) | `100 bps/yr` | `0` - `500 bps/yr` | Annualized financing borrow drag on short leg |
 | Regime Exposure Scaling (CS) | `False` | `True` / `False` | Scale portfolio exposure by cross-sectional trend regime mix |
 
 ## Performance Metrics
