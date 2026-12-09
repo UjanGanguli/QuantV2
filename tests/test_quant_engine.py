@@ -16,6 +16,7 @@ from quant_engine import (
     compute_metrics,
     compute_position_size,
     compute_rolling_ic,
+    compute_top_drawdowns,
     construct_portfolio_weights,
     cost_sensitivity_analysis,
     detect_regime,
@@ -452,6 +453,72 @@ def test_long_short_backtest_returns_full_risk_metrics():
     ):
         assert expected_key in ls_metrics
     assert ls_metrics["CVaR (95%) (%)"] <= ls_metrics["VaR (95%) (%)"]
+
+
+def test_top_drawdowns_wf_objectives_and_portfolio_next_open_nse():
+    dates = pd.bdate_range("2023-01-02", periods=6)
+    equity = pd.Series([100.0, 120.0, 90.0, 130.0, 117.0, 125.0], index=dates)
+    dd_table = compute_top_drawdowns(equity, top_k=5)
+    assert list(dd_table.columns) == [
+        "Peak Date",
+        "Trough Date",
+        "Recovery Date",
+        "Depth (%)",
+        "Duration (bars)",
+    ]
+    assert len(dd_table) == 2
+    assert dd_table.iloc[0]["Depth (%)"] == pytest.approx(-25.0, abs=1e-4)
+    assert dd_table.iloc[0]["Recovery Date"] != "Ongoing"
+    assert dd_table.iloc[1]["Depth (%)"] == pytest.approx(-10.0, abs=1e-4)
+    assert dd_table.iloc[1]["Recovery Date"] == "Ongoing"
+
+    raw = make_synthetic_ohlcv(n_days=450, drift=0.0005, seed=777)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig()
+    for obj in ("sharpe", "calmar", "total_return"):
+        wf = run_walk_forward(
+            df,
+            cfg,
+            n_folds=3,
+            train_pct=0.6,
+            params_to_test={"exit_mc_threshold": [1.00, 1.01], "rsi_exit": [70]},
+            min_trades=0,
+            objective=obj,
+        )
+        assert len(wf["folds"]) >= 1
+        assert len(wf["oos_equities"]) >= 1
+        assert "avg_oos_sharpe" in wf
+
+    tickers = list(STOCK_UNIVERSE.keys())[:5]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=220, drift=0.0003 * (idx + 1), seed=810 + idx)
+        for idx, t in enumerate(tickers)
+    }
+    bt_close = run_portfolio_backtest(
+        universe,
+        method="equal_weight",
+        rebalance_freq=20,
+        execution_timing="close",
+        include_nse_charges=False,
+    )
+    bt_close_nse = run_portfolio_backtest(
+        universe,
+        method="equal_weight",
+        rebalance_freq=20,
+        execution_timing="close",
+        include_nse_charges=True,
+    )
+    bt_open_nse = run_portfolio_backtest(
+        universe,
+        method="equal_weight",
+        rebalance_freq=20,
+        execution_timing="next_open",
+        include_nse_charges=True,
+    )
+    assert not bt_open_nse["equity"].empty
+    assert "Max Drawdown (%)" in bt_open_nse["metrics"]
+    assert float(bt_close_nse["equity"].iloc[-1]) < float(bt_close["equity"].iloc[-1])
+    assert not bt_open_nse["equity"].equals(bt_close_nse["equity"])
 
 
 
