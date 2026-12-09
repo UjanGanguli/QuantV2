@@ -694,27 +694,44 @@ def main():
                 normalize_nse_ticker(sym) for sym in extra_universe_raw.split(",") if normalize_nse_ticker(sym)
             ]
             cs_universe_tickers = list(dict.fromkeys(selected_universe + extra_universe))
-            top_n = st.slider("Top N Stocks", 3, 10, 5, key="w_top_n")
+            top_n = st.slider(
+                "Top N Stocks", 3, 10, 5, key="w_top_n",
+                help="Number of top-ranked stocks held in the long portfolio.",
+            )
             port_method = st.selectbox(
                 "Weighting Method",
                 ["inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"],
                 key="w_port_method",
+                help="Allocation scheme used to size weights across selected top stocks.",
             )
-            max_sector_pct = st.slider("Max Sector Weight (%)", 25, 100, 50, 5, key="w_max_sector_pct_num") / 100.0
-            rank_buffer = st.slider("Rank Hysteresis Buffer", 0, 5, 2, key="w_rank_buffer")
+            max_sector_pct = st.slider(
+                "Max Sector Weight (%)", 25, 100, 50, 5, key="w_max_sector_pct_num",
+                help="Caps total capital concentrated in any single NSE sector.",
+            ) / 100.0
+            rank_buffer = st.slider(
+                "Rank Hysteresis Buffer", 0, 5, 2, key="w_rank_buffer",
+                help="Keeps existing holdings unless their rank drops beyond Top N + Buffer.",
+            )
             run_long_short = st.toggle("Long-Short Backtest", value=True, key="w_run_long_short")
             if run_long_short:
                 bottom_n = st.slider("Short Bottom N", 3, 10, 5, key="w_bottom_n")
                 rebal_freq = st.slider("Rebalance Frequency (days)", 5, 60, 20, key="w_rebal_freq")
                 short_borrow_bps = float(st.slider(
                     "Short Borrow Cost (bps/yr)", 0, 500, 100, 25, key="w_short_borrow_bps",
+                    help="Annualized stock-borrowing drag applied to the short leg.",
                 ))
             else:
                 bottom_n = int(st.session_state.get("w_bottom_n", 5))
                 rebal_freq = int(st.session_state.get("w_rebal_freq", 20))
                 short_borrow_bps = float(st.session_state.get("w_short_borrow_bps", 100))
-            run_ic = st.toggle("Information Coefficient Analysis", value=True, key="w_run_ic")
-            cs_regime_scale = st.toggle("Regime Exposure Scaling", value=False, key="w_cs_regime_scale")
+            run_ic = st.toggle(
+                "Information Coefficient Analysis", value=True, key="w_run_ic",
+                help="Measures forward rank correlation (Spearman IC) with Newey-West HAC t-stats.",
+            )
+            cs_regime_scale = st.toggle(
+                "Regime Exposure Scaling", value=False, key="w_cs_regime_scale",
+                help="Scales gross portfolio exposure down when universe regimes turn neutral/bearish.",
+            )
             selected_ticker = st.session_state.get("w_selected_ticker", list(STOCK_UNIVERSE.keys())[0])
             benchmark_choice = st.session_state.get("w_benchmark_choice", "Buy & Hold (Stock)")
 
@@ -747,9 +764,15 @@ def main():
 
             col_a, col_b = st.columns(2)
             with col_a:
-                ma_fast = st.number_input("Fast MA", min_value=5, max_value=50, value=20, step=5, key="w_ma_fast")
+                ma_fast = st.number_input(
+                    "Fast MA", min_value=5, max_value=50, value=20, step=5, key="w_ma_fast",
+                    help="Shorter moving average window for trend responsiveness.",
+                )
             with col_b:
-                ma_slow = st.number_input("Slow MA", min_value=20, max_value=200, value=50, step=10, key="w_ma_slow")
+                ma_slow = st.number_input(
+                    "Slow MA", min_value=20, max_value=200, value=50, step=10, key="w_ma_slow",
+                    help="Longer moving average baseline; must stay strictly larger than Fast MA.",
+                )
 
             st.markdown("###### Factor Weights")
             wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom")
@@ -758,7 +781,10 @@ def main():
 
             st.markdown("---")
             with st.expander("Risk Management", expanded=False):
-                use_vol_sizing = st.toggle("Vol-Targeted Sizing", value=True, key="w_use_vol_sizing")
+                use_vol_sizing = st.toggle(
+                    "Vol-Targeted Sizing", value=True, key="w_use_vol_sizing",
+                    help="Scales position size inversely with 20-day realized volatility.",
+                )
                 if use_vol_sizing:
                     target_vol = st.slider("Target Volatility (%)", 5, 30, 15, 1, key="w_target_vol_pct") / 100
                     max_position = st.slider("Max Position (%)", 20, 100, 100, 5, key="w_max_position_pct") / 100
@@ -766,22 +792,49 @@ def main():
                     target_vol = st.session_state.get("w_target_vol_pct", 15) / 100
                     max_position = 1.0
 
-                regime_aware = st.toggle("Regime-Aware Signals", value=True, key="w_regime_aware")
-                quality_filter = st.toggle("Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter")
+                regime_aware = st.toggle(
+                    "Regime-Aware Signals", value=True, key="w_regime_aware",
+                    help="Dampens signal scores during bearish or high-volatility regimes.",
+                )
+                quality_filter = st.toggle(
+                    "Quality Gate (Rolling Sharpe)", value=True, key="w_quality_filter",
+                    help="Halves signal strength when trailing 60-day rolling Sharpe is negative.",
+                )
 
             with st.expander("Execution & Costs", expanded=False):
                 initial_capital = st.number_input("Starting Capital (₹)", value=100000, step=10000, key="w_initial_capital")
                 slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
                 commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
-                execution_timing = st.selectbox("Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing")
-                include_nse_charges = st.toggle("Include NSE Statutory Charges", value=False, key="w_include_nse_charges")
-                integer_shares = st.toggle("Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares")
-                risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct") / 100.0
+                execution_timing = st.selectbox(
+                    "Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing",
+                    help="next_open avoids lookahead bias by filling signals on the next day's open.",
+                )
+                include_nse_charges = st.toggle(
+                    "Include NSE Statutory Charges", value=False, key="w_include_nse_charges",
+                    help="Adds Indian equity delivery STT, exchange/SEBI fees, stamp duty, and GST.",
+                )
+                integer_shares = st.toggle(
+                    "Whole-Share Sizing (NSE Cash)", value=False, key="w_integer_shares",
+                    help="Rounds trade sizes down to whole integer share quantities.",
+                )
+                risk_free_rate = st.slider(
+                    "Risk-Free Rate (%)", 0.0, 10.0, 6.5, 0.5, key="w_risk_free_rate_pct",
+                    help="Benchmark rate subtracted before computing Sharpe, Sortino, and Alpha.",
+                ) / 100.0
 
             with st.expander("Advanced Engine & Stop Settings", expanded=False):
-                use_wilder_rsi = st.toggle("Wilder EMA RSI", value=True, key="w_use_wilder_rsi")
-                check_intraday_stops = st.toggle("Intraday Low/High Stops", value=True, key="w_check_intraday_stops")
-                atr_stop_mult_val = st.number_input("ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult")
+                use_wilder_rsi = st.toggle(
+                    "Wilder EMA RSI", value=True, key="w_use_wilder_rsi",
+                    help="Uses Wilder exponential smoothing (standard RSI) instead of simple averages.",
+                )
+                check_intraday_stops = st.toggle(
+                    "Intraday Low/High Stops", value=True, key="w_check_intraday_stops",
+                    help="Checks whether intraday Low breached stop levels rather than close only.",
+                )
+                atr_stop_mult_val = st.number_input(
+                    "ATR Stop-Loss Multiplier (0=off)", min_value=0.0, max_value=6.0, value=2.5, step=0.5, key="w_atr_stop_mult",
+                    help="Hard stop distance measured in multiples of 14-day Average True Range.",
+                )
                 trailing_stop_val = st.slider("Trailing Stop (% , 0=off)", 0, 25, 0, 1, key="w_trailing_stop_pct") / 100.0
                 min_hold_days = st.number_input("Min Holding Bars", min_value=0, max_value=60, value=0, step=1, key="w_min_hold_days")
                 max_hold_days_val = st.number_input("Max Holding Bars (0=off)", min_value=0, max_value=252, value=0, step=5, key="w_max_hold_days")
@@ -793,7 +846,10 @@ def main():
                 random_seed = st.number_input("Random Seed", min_value=0, max_value=99999, value=42, step=1, key="w_random_seed")
 
             with st.expander("Validation & Significance", expanded=False):
-                run_wf = st.toggle("Walk-Forward Validation", value=False, key="w_run_wf")
+                run_wf = st.toggle(
+                    "Walk-Forward Validation", value=False, key="w_run_wf",
+                    help="Optimizes exit parameters on past slices and evaluates on unseen future folds.",
+                )
                 if run_wf:
                     wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
                     wf_train_pct = st.slider("Train Split (%)", 50, 85, 70, 5, key="w_wf_train_pct_num") / 100.0
@@ -805,7 +861,10 @@ def main():
                     wf_train_pct = st.session_state.get("w_wf_train_pct_num", 70) / 100.0
                     wf_objective = str(st.session_state.get("w_wf_objective", "sharpe"))
 
-                run_sig_test = st.toggle("Statistical Significance Tests", value=True, key="w_run_sig_test")
+                run_sig_test = st.toggle(
+                    "Statistical Significance Tests", value=True, key="w_run_sig_test",
+                    help="Runs block-bootstrap Sharpe confidence intervals and permutation tests for alpha.",
+                )
 
             st.markdown("---")
             with st.expander("Strategy Preset (JSON)"):

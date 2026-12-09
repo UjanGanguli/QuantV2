@@ -438,3 +438,43 @@ def plot_ls_monthly_returns(ls_returns: pd.Series) -> go.Figure:
         marker_color=colors, opacity=0.85))
     fig.update_layout(**CHART_LAYOUT, height=280, title="Monthly Long-Short Returns (%)")
     return fig
+
+
+def plot_holdings_correlation(universe_data: dict, tickers: list, window: int = 120) -> go.Figure:
+    """Plot trailing daily return correlation matrix for selected portfolio holdings."""
+    valid_tickers = [t for t in tickers if t in universe_data and not universe_data[t].empty]
+    if len(valid_tickers) < 2:
+        fig = go.Figure()
+        fig.update_layout(**CHART_LAYOUT, height=300, title="Selected Holdings Correlation (Need >= 2 stocks)")
+        return fig
+
+    ret_df = pd.DataFrame({
+        t.replace(".NS", ""): universe_data[t]["Close"].pct_change().tail(window)
+        for t in valid_tickers
+    }).dropna(how="all")
+
+    if len(ret_df) < 10 or ret_df.shape[1] < 2:
+        fig = go.Figure()
+        fig.update_layout(**CHART_LAYOUT, height=300, title="Selected Holdings Correlation (Insufficient Data)")
+        return fig
+
+    corr = ret_df.corr()
+    labels = corr.columns.tolist()
+    fig = go.Figure(go.Heatmap(
+        z=corr.values,
+        x=labels,
+        y=labels,
+        colorscale=[[0, "#5b7fff"], [0.5, "#12121a"], [1, "#00e88f"]],
+        zmid=0,
+        zmin=-1,
+        zmax=1,
+        text=np.round(corr.values, 2),
+        texttemplate="%{text}",
+        textfont=dict(size=12, family="JetBrains Mono"),
+        showscale=True,
+        colorbar=dict(title="Corr"),
+    ))
+    fig.update_layout(**CHART_LAYOUT, height=360, title=f"Selected Holdings Return Correlation ({window}d)")
+    fig.update_xaxes(side="bottom")
+    fig.update_yaxes(autorange="reversed")
+    return fig

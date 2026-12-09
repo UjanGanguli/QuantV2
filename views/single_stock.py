@@ -715,6 +715,36 @@ def _render_single_stock_results(
                         avg_pnl = np.mean(pnls)
                         st.metric(f"{regime.title()} Regime", f"{avg_pnl:+.2f}% avg ({len(pnls)} trades)")
 
+                reason_groups = {}
+                for t in sells:
+                    rsn = str(t.get("reason", "SIGNAL"))
+                    reason_groups.setdefault(rsn, []).append(t)
+                reason_rows = [
+                    {
+                        "Exit Reason": rsn,
+                        "Trades": len(grp),
+                        "Win Rate (%)": round(
+                            sum(1 for g in grp if g.get("pnl_pct", 0) > 0) / len(grp) * 100.0, 1
+                        ),
+                        "Avg P&L (%)": round(float(np.mean([g.get("pnl_pct", 0) for g in grp])), 2),
+                        "Avg Hold (bars)": round(float(np.mean([g.get("hold_days", 0) for g in grp])), 1),
+                    }
+                    for rsn, grp in reason_groups.items()
+                ]
+                if reason_rows:
+                    st.markdown("##### Trade Summary by Exit Reason")
+                    reason_df = pd.DataFrame(reason_rows).sort_values("Trades", ascending=False)
+                    st.dataframe(
+                        reason_df,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "Win Rate (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                            "Avg P&L (%)": st.column_config.NumberColumn(format="%+.2f%%"),
+                            "Avg Hold (bars)": st.column_config.NumberColumn(format="%.1f"),
+                        },
+                    )
+
             st.dataframe(
                 trade_df,
                 use_container_width=True,
