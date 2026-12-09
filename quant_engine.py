@@ -1688,6 +1688,7 @@ def run_long_short_backtest(
 
     n_years = len(ls_returns) / 252.0
     cagr = ((ls_equity[-1] / initial_capital) ** (1.0 / max(n_years, 0.01)) - 1.0) * 100.0
+    ls_metrics = compute_metrics(ls_equity_s, initial_capital=initial_capital)
 
     return {
         "ls_equity": ls_equity_s,
@@ -1696,6 +1697,7 @@ def run_long_short_backtest(
         "long_returns": long_series,
         "short_returns": short_series,
         "rebalance_log": rebalance_log,
+        "metrics": ls_metrics,
         "sharpe": round(float(sharpe), 2),
         "total_return": round(float(total_ret), 2),
         "cagr": round(float(cagr), 2),

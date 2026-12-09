@@ -463,8 +463,8 @@ def _apply_starter_preset(name: str) -> None:
     preset = STARTER_PRESETS.get(name)
     if preset:
         cfg = dict(preset)
-        st.session_state["loaded_preset_v2"] = cfg
         st.session_state["_pending_preset_v2"] = cfg
+        st.session_state["_preset_notice_v2"] = f"Starter template '{name}' applied to sidebar controls."
         st.rerun()
 
 
@@ -772,13 +772,13 @@ def main():
                             if not isinstance(loaded_cfg, dict):
                                 raise ValueError("Preset JSON must be an object.")
                             st.session_state["_last_uploaded_preset_sig"] = upload_sig
-                            st.session_state["loaded_preset_v2"] = loaded_cfg
                             st.session_state["_pending_preset_v2"] = loaded_cfg
+                            st.session_state["_preset_notice_v2"] = "Preset JSON loaded and synced to sidebar controls."
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Invalid preset JSON: {exc}")
-                elif st.session_state.get("loaded_preset_v2"):
-                    st.caption("Preset JSON loaded and synced to sidebar controls.")
+                elif st.session_state.get("_preset_notice_v2"):
+                    st.caption(st.session_state["_preset_notice_v2"])
 
                 preset_payload = {
                     "mode": mode,
@@ -918,6 +918,7 @@ def main():
         st.dataframe(univ_df, use_container_width=True, hide_index=True)
         return
 
+    one_shot_preset = st.session_state.pop("loaded_preset_v2", None) if run_btn else None
     runtime_params = _apply_preset_overrides({
         "selected_ticker": selected_ticker,
         "cs_universe_tickers": cs_universe_tickers,
@@ -962,7 +963,7 @@ def main():
         "mc_exit_sims": mc_exit_sims,
         "lookback": lookback,
         "random_seed": random_seed,
-    }, st.session_state.get("loaded_preset_v2"))
+    }, one_shot_preset)
 
     # ══════════════════════════════════════════════════════════
     # SINGLE STOCK & CROSS-SECTIONAL VIEWS

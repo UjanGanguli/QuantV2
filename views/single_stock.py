@@ -774,21 +774,32 @@ def _render_single_stock_results(
         st.markdown("##### Stock & Sector News")
         sector = STOCK_SECTORS.get(ticker, "")
         related_cat = SECTOR_TO_NEWS_CATEGORY.get(sector, "India Equities & Indices")
-        stock_items = fetch_ticker_news(ticker, category=f"{ticker.replace('.NS', '')} News", max_items=6)
-        cat_items = fetch_category_news(related_cat, limit=8)
-        combined = []
-        seen = set()
-        for item in stock_items + cat_items:
-            dedup_key = item["link"] or item["title"].lower()
-            if dedup_key not in seen:
-                seen.add(dedup_key)
-                combined.append(item)
-        st.caption(f"Direct headlines for {STOCK_UNIVERSE.get(ticker, ticker)} and category: {related_cat}")
-        render_news_cards(
-            combined,
-            empty_message="No recent news items available for this ticker or sector.",
-            csv_filename=f"{ticker.replace('.NS', '')}_news.csv",
+        load_news = st.toggle(
+            f"Load headlines for {STOCK_UNIVERSE.get(ticker, ticker)} ({related_cat})",
+            value=False,
+            key="w_load_single_stock_news",
         )
+        if load_news:
+            with st.spinner("Fetching stock & sector headlines..."):
+                stock_items = fetch_ticker_news(ticker, category=f"{ticker.replace('.NS', '')} News", max_items=6)
+                cat_items = fetch_category_news(related_cat, limit=8)
+            combined = []
+            seen = set()
+            for item in stock_items + cat_items:
+                dedup_key = item["link"] or item["title"].lower()
+                if dedup_key not in seen:
+                    seen.add(dedup_key)
+                    combined.append(item)
+            render_news_cards(
+                combined,
+                empty_message="No recent news items available for this ticker or sector.",
+                csv_filename=f"{ticker.replace('.NS', '')}_news.csv",
+            )
+        else:
+            st.info(
+                f"Headlines load on demand to keep backtesting fast. Toggle on above to fetch recent "
+                f"news for {STOCK_UNIVERSE.get(ticker, ticker)} and {related_cat}, or open Market News mode."
+            )
 
     st.markdown("---")
     latest = signal_df.iloc[-1]

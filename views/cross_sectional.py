@@ -12,6 +12,7 @@ from charts import (
     plot_ls_monthly_returns,
     plot_monthly_returns,
     plot_rolling_ic,
+    plot_rolling_risk,
 )
 from data_layer import fetch_data, fetch_multi
 from quant_engine import (
@@ -422,6 +423,10 @@ def _render_cross_sectional_results(
             with pdd_col:
                 st.plotly_chart(plot_drawdown(port_bt["equity"]), use_container_width=True)
             st.plotly_chart(plot_monthly_returns(port_bt["equity"]), use_container_width=True)
+            if len(port_bt["returns"]) >= 25:
+                roll_win = 60 if len(port_bt["returns"]) >= 65 else 20
+                bench_rets = nifty_bench.pct_change().dropna() if nifty_bench is not None else None
+                st.plotly_chart(plot_rolling_risk(port_bt["returns"], bench_rets, window=roll_win), use_container_width=True)
             port_eq_export = pd.DataFrame({
                 "equity": port_bt["equity"],
                 "daily_return_pct": port_bt["returns"] * 100.0,
@@ -527,10 +532,23 @@ def _render_cross_sectional_results(
             with ls4:
                 st.markdown(render_metric_card("L/S Max DD", f"{ls_result['max_dd']:.1f}%", "metric-negative"), unsafe_allow_html=True)
 
-            ls5, ls6, _, _ = st.columns(4)
+            ls_metrics = ls_result.get("metrics", {})
+            ls5, ls6, ls7, ls8 = st.columns(4)
             with ls5:
-                st.markdown(render_metric_card("Avg Daily L/S", f"{ls_result['avg_daily_ls_return']:.1f} bps", "metric-neutral"), unsafe_allow_html=True)
+                st.markdown(render_metric_card("L/S Sortino", f"{ls_metrics.get('Sortino Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
             with ls6:
+                st.markdown(render_metric_card("L/S Calmar", f"{ls_metrics.get('Calmar Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+            with ls7:
+                st.markdown(render_metric_card("VaR (95% / 1d)", f"{ls_metrics.get('VaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+            with ls8:
+                st.markdown(render_metric_card("CVaR (95% / 1d)", f"{ls_metrics.get('CVaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+
+            ls9, ls10, ls11, _ = st.columns(4)
+            with ls9:
+                st.markdown(render_metric_card("Avg Daily L/S", f"{ls_result['avg_daily_ls_return']:.1f} bps", "metric-neutral"), unsafe_allow_html=True)
+            with ls10:
+                st.markdown(render_metric_card("Max DD Days", f"{ls_metrics.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+            with ls11:
                 st.markdown(render_metric_card("Rebalances", f"{ls_result['n_rebalances']}", "metric-neutral"), unsafe_allow_html=True)
 
             st.plotly_chart(plot_long_short_equity(ls_result), use_container_width=True)
