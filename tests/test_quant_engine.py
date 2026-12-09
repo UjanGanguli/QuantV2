@@ -434,5 +434,25 @@ def test_portfolio_rank_hysteresis_and_walk_forward_min_trades():
     assert len(wf_fallback["folds"]) == len(wf_guarded["folds"])
 
 
+def test_long_short_backtest_returns_full_risk_metrics():
+    tickers = list(STOCK_UNIVERSE.keys())[:8]
+    universe = {
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=610 + idx)
+        for idx, t in enumerate(tickers)
+    }
+    ls = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=20)
+    assert "metrics" in ls
+    ls_metrics = ls["metrics"]
+    for expected_key in (
+        "Sortino Ratio",
+        "Calmar Ratio",
+        "VaR (95%) (%)",
+        "CVaR (95%) (%)",
+        "Max Drawdown Days",
+    ):
+        assert expected_key in ls_metrics
+    assert ls_metrics["CVaR (95%) (%)"] <= ls_metrics["VaR (95%) (%)"]
+
+
 
 

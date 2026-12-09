@@ -30,7 +30,7 @@ jobs:
         run: python -m ruff check .
 
       - name: Compile check
-        run: python -m py_compile quant_engine.py app.py charts.py data_layer.py views/__init__.py views/helpers.py views/single_stock.py views/cross_sectional.py views/news.py
+        run: python -m py_compile quant_engine.py app.py charts.py data_layer.py views/__init__.py views/helpers.py views/single_stock.py views/cross_sectional.py views/news.py views/glossary.py
 
       - name: Run unit tests
         run: python -m pytest -v

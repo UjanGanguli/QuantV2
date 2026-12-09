@@ -1,6 +1,7 @@
 """Tests for Streamlit UI helpers, Plotly chart builders, and mocked yfinance data layer."""
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -29,6 +30,7 @@ from quant_engine import (
     run_walk_forward,
 )
 from tests.test_quant_engine import make_synthetic_ohlcv
+from views.news import classify_headline_tone
 
 
 def test_fetch_data_handles_multiindex_and_empty():
@@ -333,6 +335,89 @@ def test_starter_presets_and_per_mode_state_persistence():
         at.sidebar.radio[0].set_value("Single Stock").run(timeout=20)
         assert not at.exception
         assert any("Active Run:" in c.value for c in at.caption)
+
+
+def test_post_preset_manual_edits_and_lazy_single_stock_news():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    single_df = make_synthetic_ohlcv(n_days=300, drift=0.001, seed=808)
+
+    data_layer.fetch_data.clear()
+    with patch("yfinance.download", return_value=single_df), patch("yfinance.Ticker") as mock_ticker:
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+
+        # Apply starter preset, then override Fast MA manually before clicking Run Strategy
+        balanced_btn = [b for b in at.button if b.label == "Load: Balanced Swing"][0]
+        balanced_btn.click().run(timeout=20)
+        at.sidebar.number_input(key="w_ma_fast").set_value(15).run(timeout=15)
+        at.sidebar.button[0].click().run(timeout=30)
+
+        assert not at.exception
+        assert at.session_state["results_single_v2"]["run_context"]["ma_fast"] == 15
+        # Lazy Stock & Sector News tab must not invoke yfinance.Ticker during normal Single-Stock backtests
+        mock_ticker.assert_not_called()
+
+
+def test_news_tone_classification_recency_and_custom_ticker_notice():
+    assert classify_headline_tone("Nifty rallies to record high on strong inflows") == "Positive"
+    assert classify_headline_tone("Bank shares slump after rate cut warning") == "Negative"
+    assert classify_headline_tone("Quarterly exchange settlement calendar published") == "Neutral"
+
+    data_layer.fetch_ticker_news.clear()
+    data_layer.fetch_category_news.clear()
+    now_iso = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_iso = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    fake_ticker = MagicMock()
+    fake_ticker.news = [
+        {
+            "id": "recent1",
+            "content": {
+                "title": "Reliance surges on telecom growth",
+                "summary": "Strong quarterly numbers.",
+                "pubDate": now_iso,
+                "provider": {"displayName": "Reuters"},
+                "canonicalUrl": {"url": "https://finance.yahoo.com/news/recent.html"},
+            },
+        },
+        {
+            "id": "old1",
+            "content": {
+                "title": "Old market wrap from last week",
+                "summary": "Archive story.",
+                "pubDate": old_iso,
+                "provider": {"displayName": "Reuters"},
+                "canonicalUrl": {"url": "https://finance.yahoo.com/news/old.html"},
+            },
+        },
+    ]
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    with patch("yfinance.Ticker", return_value=fake_ticker):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+        at.sidebar.radio[0].set_value("Market News").run(timeout=20)
+        at.sidebar.selectbox(key="w_news_recency").set_value("Last 24h").run(timeout=20)
+        at.sidebar.text_input(key="w_news_tickers").set_value("RELIANCE").run(timeout=20)
+        assert not at.exception
+        assert any("Custom ticker filter active" in i.value for i in at.info)
+        assert any("Reliance surges" in m.value for m in at.markdown)
+        assert not any("Old market wrap" in m.value for m in at.markdown)
+
+
+def test_finance_glossary_mode_renders_and_filters():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=20)
+    at.sidebar.radio[0].set_value("Finance Glossary").run(timeout=20)
+    assert not at.exception
+    assert not at.error
+    assert any("Sharpe Ratio" in m.value for m in at.markdown)
+
+    at.text_input(key="w_glossary_search_main").set_value("Expected Shortfall").run(timeout=20)
+    assert not at.exception
+    assert any("CVaR (Conditional VaR / Expected Shortfall)" in m.value for m in at.markdown)
+    assert not any("MACD Histogram" in m.value for m in at.markdown)
 
 
 def test_no_emojis_or_pictographs_in_repo_files():

@@ -38,7 +38,7 @@ Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
 - **Execution Cost & NSE Statutory Charges**: Models brokerage commission, base slippage, square-root market impact (`adv * price`), and optional NSE delivery statutory charges (STT, exchange/SEBI fees, buyer stamp duty, and GST).
 - **Walk-Forward Optimization**: Performs in-sample parameter grid selection on each training slice and evaluates out-of-sample folds.
 - **Statistical Significance Testing**: Runs circular block bootstrap confidence intervals with Deflated Sharpe Ratio p-values and sign-flip permutation tests against Stock Buy & Hold or Nifty 50 (`^NSEI`).
-- Built-in 1-click starter strategy templates (`Balanced Swing`, `Momentum Core`, `NSE Cash Conservative`), independent per-mode result state (`results_single_v2` / `results_cs_v2`), Active Run Context banners, JSON preset import/export, and CSV/JSON exports
+- **Presets, Persistence & Exports**: Built-in 1-click starter strategy templates (`Balanced Swing`, `Momentum Core`, `NSE Cash Conservative`), independent per-mode result state (`results_single_v2` / `results_cs_v2`), Active Run Context banners, JSON preset import/export, and CSV/JSON exports.
 
 ### Cross-Sectional Portfolio Mode
 - **Customizable Universe Presets & Health Reporting**: Pick sector/basket presets (`UNIVERSE_PRESETS`), customize the 20 pre-configured NSE stocks, add custom NSE tickers, and view warnings for any skipped symbols.
@@ -48,8 +48,11 @@ Market Data (yfinance, auto-adjusted 1d OHLCV, batch fetch)
 - **Newey-West HAC Information Coefficient**: Evaluates rolling Spearman rank correlation at 5d, 10d, and 20d forward horizons with autocorrelation-adjusted t-statistics.
 
 ### Market News & Category Feed
-- **Categorized Financial News**: Browse recent headlines across `India Equities & Indices`, `Banking & Financials`, `IT & Technology`, `Energy, Metals & Autos`, `Pharma & Consumer`, `Global Markets & Macro`, and `Commodities & FX`, plus custom ticker/keyword filtering and CSV export.
-- **Stock & Sector News Tab**: Available directly inside Single-Stock analysis alongside benchmark/backtest tabs.
+- **Categorized Financial News**: Browse recent headlines across `India Equities & Indices`, `Banking & Financials`, `IT & Technology`, `Energy, Metals & Autos`, `Pharma & Consumer`, `Global Markets & Macro`, and `Commodities & FX`, with recency filters (`All`, `Last 24h`, `Last 7d`), rule-based headline tone indicators (`Positive`, `Negative`, `Neutral`), custom ticker/keyword filtering, and CSV export.
+- **Stock & Sector News Tab**: On-demand headlines directly inside Single-Stock analysis alongside benchmark/backtest tabs.
+
+### Finance Glossary & Jargon Guide
+- **Interactive Beginner Guide (`Finance Glossary` Mode)**: Searchable plain-English definitions covering 30+ return, risk/tail, technical indicator, portfolio, statistical validation, and NSE execution terms, with formulas, rules of thumb, examples, and CSV export.
 
 ## Quick Start
 
@@ -209,6 +212,7 @@ QuantV2/
 │   ├── helpers.py             # Metric card rendering helpers
 │   ├── single_stock.py        # Single-Stock workflow and dashboard tabs
 │   ├── cross_sectional.py     # Cross-Sectional portfolio analytics and L/S views
+│   ├── glossary.py            # Beginner-friendly finance and quant glossary view
 │   └── news.py                # Stock market and category news views
 ├── pyproject.toml             # Ruff and pytest project configuration
 ├── requirements.txt           # Runtime Python dependencies
