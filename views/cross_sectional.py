@@ -476,6 +476,12 @@ def _render_cross_sectional_results(
                     hide_index=True,
                     column_config={"Depth (%)": st.column_config.NumberColumn(format="%.2f%%")},
                 )
+                st.download_button(
+                    "Download Portfolio Top Drawdowns CSV",
+                    data=port_dd_episodes.to_csv(index=False).encode("utf-8"),
+                    file_name="portfolio_top_drawdowns.csv",
+                    mime="text/csv",
+                )
             port_eq_export = pd.DataFrame({
                 "equity": port_bt["equity"],
                 "daily_return_pct": port_bt["returns"] * 100.0,

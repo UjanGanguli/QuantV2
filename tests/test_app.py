@@ -24,6 +24,7 @@ from quant_engine import (
     compute_factor_correlations,
     compute_features,
     compute_rolling_ic,
+    compute_top_drawdowns,
     cost_sensitivity_analysis,
     detect_regime,
     find_breakeven_cost,
@@ -132,6 +133,13 @@ def test_streamlit_app_smoke_renders_without_exception():
     assert len(at.sidebar) > 0
 
 
+def assert_csv_download(downloads, filename, expected):
+    matches = [call.kwargs for call in downloads.call_args_list if call.kwargs.get("file_name") == filename]
+    assert len(matches) == 1
+    assert matches[0]["mime"] == "text/csv"
+    assert matches[0]["data"].decode("utf-8") == expected
+
+
 def test_streamlit_app_single_stock_run_mocked():
     app_path = Path(__file__).resolve().parent.parent / "app.py"
     single_df = make_synthetic_ohlcv(n_days=300, drift=0.001, seed=101)
@@ -140,7 +148,10 @@ def test_streamlit_app_single_stock_run_mocked():
         return single_df.copy()
 
     app.fetch_data.clear()
-    with patch("yfinance.download", side_effect=fake_download):
+    with (
+        patch("yfinance.download", side_effect=fake_download),
+        patch.object(app.st, "download_button", wraps=app.st.download_button) as downloads,
+    ):
         at = AppTest.from_file(str(app_path))
         at.run(timeout=20)
         at.sidebar.button[0].click().run(timeout=30)
@@ -148,6 +159,12 @@ def test_streamlit_app_single_stock_run_mocked():
         assert not at.error
         assert at.session_state["results_v2"]["mode"] == "single"
         assert "VaR (95%) (%)" in at.session_state["results_v2"]["metrics"]
+        res = at.session_state["results_v2"]
+        symbol = res["ticker"].removesuffix(".NS")
+        episodes = compute_top_drawdowns(res["bt_result"]["equity"], top_k=5)
+        assert_csv_download(downloads, f"{symbol}_top_drawdowns.csv", episodes.to_csv(index=False))
+        rolling = pd.DataFrame(res["factor_corr"]["rolling"])
+        assert_csv_download(downloads, f"{symbol}_rolling_factor_correlations.csv", rolling.to_csv(index_label="date"))
 
 
 def test_streamlit_app_cross_sectional_run_mocked():
@@ -168,7 +185,10 @@ def test_streamlit_app_cross_sectional_run_mocked():
 
     app.fetch_data.clear()
     app.fetch_multi.clear()
-    with patch("yfinance.download", side_effect=fake_download):
+    with (
+        patch("yfinance.download", side_effect=fake_download),
+        patch.object(app.st, "download_button", wraps=app.st.download_button) as downloads,
+    ):
         at = AppTest.from_file(str(app_path))
         at.run(timeout=20)
         at.sidebar.radio[0].set_value("Cross-Sectional").run(timeout=20)
@@ -179,6 +199,8 @@ def test_streamlit_app_cross_sectional_run_mocked():
         assert res["mode"] == "cross_sectional"
         assert len(res["port_bt"]["rebalance_log"]) >= 1
         assert "avg_exposure_pct" in res["port_bt"]
+        episodes = compute_top_drawdowns(res["port_bt"]["equity"], top_k=5)
+        assert_csv_download(downloads, "portfolio_top_drawdowns.csv", episodes.to_csv(index=False))
 
 
 def test_preset_round_trip_and_guards_and_cache_refresh():

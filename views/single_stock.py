@@ -445,6 +445,12 @@ def _render_single_stock_results(
                 hide_index=True,
                 column_config={"Depth (%)": st.column_config.NumberColumn(format="%.2f%%")},
             )
+            st.download_button(
+                "Download Top Drawdowns CSV",
+                data=dd_episodes.to_csv(index=False).encode("utf-8"),
+                file_name=f"{ticker.removesuffix('.NS')}_top_drawdowns.csv",
+                mime="text/csv",
+            )
         eq_export_df = pd.DataFrame({
             "equity": bt["equity"],
             "daily_return_pct": bt["equity"].pct_change().fillna(0.0) * 100.0,
@@ -537,6 +543,13 @@ def _render_single_stock_results(
                 st.plotly_chart(plot_factor_correlation_matrix(factor_corr["static"]), use_container_width=True)
             with corr_col2:
                 st.plotly_chart(plot_rolling_factor_correlations(factor_corr["rolling"]), use_container_width=True)
+                rolling = pd.DataFrame(factor_corr["rolling"])
+                st.download_button(
+                    "Download Rolling Factor Correlations CSV",
+                    data=rolling.to_csv(index_label="date").encode("utf-8"),
+                    file_name=f"{ticker.removesuffix('.NS')}_rolling_factor_correlations.csv",
+                    mime="text/csv",
+                )
 
             static = factor_corr["static"]
             max_corr = static.where(np.triu(np.ones(static.shape), k=1).astype(bool)).stack()
