@@ -12,6 +12,7 @@ from quant_engine import (
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
     BacktestConfig,
+    _score_wf_equity,
     apply_sector_cap,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
@@ -526,3 +527,45 @@ def test_top_drawdowns_wf_objectives_and_portfolio_next_open_nse():
 
 
 
+
+
+@pytest.mark.parametrize("values", [[], [100.0]])
+def test_metrics_and_drawdowns_insufficient_equity(values):
+    equity = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values)), dtype=float)
+    assert compute_metrics(equity) == {}
+    drawdowns = compute_top_drawdowns(equity)
+    assert drawdowns.empty
+    assert list(drawdowns.columns) == [
+        "Peak Date", "Trough Date", "Recovery Date", "Depth (%)", "Duration (bars)"
+    ]
+    for objective in ("sharpe", "calmar", "total_return"):
+        assert _score_wf_equity(equity, objective) == -999.0
+
+
+def test_flat_equity_risk_ratios():
+    equity = pd.Series(100.0, index=pd.bdate_range("2024-01-01", periods=20))
+    metrics = compute_metrics(equity)
+    for key in ("Sharpe Ratio", "Sortino Ratio", "Calmar Ratio",
+                "Max Drawdown (%)", "Ann. Volatility (%)", "Total Return (%)"):
+        assert metrics[key] == 0.0
+    assert compute_top_drawdowns(equity).empty
+    assert _score_wf_equity(equity, "calmar") == 0.0
+    assert _score_wf_equity(equity, "total_return") == 0.0
+
+
+def test_zero_trade_walk_forward_uses_fallback_candidates():
+    raw = make_synthetic_ohlcv(n_days=320)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    df["signal"] = 0
+    cfg = BacktestConfig(initial_capital=100_000.0, lookback=20, mc_exit_sims=50)
+    result = run_walk_forward(
+        df, cfg, n_folds=2, min_trades=1,
+        params_to_test={"exit_mc_threshold": [1.02, 1.03], "rsi_exit": [61, 62]},
+        objective="total_return",
+    )
+    assert result["folds"]
+    for fold in result["folds"]:
+        assert fold["n_trades"] == 0
+        assert fold["best_mc_thresh"] == 1.02
+        assert fold["best_rsi_exit"] == 61
+        assert fold["oos_return"] == fold["oos_sharpe"] == fold["oos_max_dd"] == 0.0
