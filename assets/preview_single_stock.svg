@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" width="1000" height="500">
+  <rect width="1000" height="500" fill="#0b0f19" rx="12"/>
+  <!-- Top bar -->
+  <rect x="0" y="0" width="1000" height="50" fill="#111827" rx="12"/>
+  <circle cx="25" cy="25" r="6" fill="#ef4444"/>
+  <circle cx="45" cy="25" r="6" fill="#f59e0b"/>
+  <circle cx="65" cy="25" r="6" fill="#10b981"/>
+  <text x="500" y="31" font-family="sans-serif" font-weight="700" font-size="16" fill="#f8fafc" text-anchor="middle">QuantEngine v2 — Single-Stock Mode (RELIANCE.NS)</text>
+
+  <!-- Sidebar placeholder -->
+  <rect x="20" y="70" width="220" height="410" fill="#111827" rx="8"/>
+  <text x="40" y="100" font-family="sans-serif" font-weight="600" font-size="14" fill="#38bdf8">Strategy Controls</text>
+  <rect x="40" y="120" width="180" height="30" fill="#1e293b" rx="4"/>
+  <rect x="40" y="165" width="180" height="30" fill="#1e293b" rx="4"/>
+  <rect x="40" y="210" width="180" height="30" fill="#1e293b" rx="4"/>
+
+  <!-- Main Chart Area -->
+  <rect x="260" y="70" width="720" height="260" fill="#111827" rx="8"/>
+  <text x="280" y="95" font-family="sans-serif" font-weight="600" font-size="13" fill="#94a3b8">Candlestick &amp; Multi-Factor Signals (Next-Bar Execution)</text>
+  <!-- Candlesticks & lines -->
+  <path d="M 300 250 L 300 180 M 300 200 L 320 200 L 320 230 L 300 230" stroke="#10b981" stroke-width="2" fill="none"/>
+  <path d="M 350 240 L 350 160 M 350 170 L 370 170 L 370 210 L 350 210" stroke="#ef4444" stroke-width="2" fill="none"/>
+  <path d="M 400 220 L 400 140 M 400 150 L 420 150 L 420 190 L 400 190" stroke="#10b981" stroke-width="2" fill="none"/>
+  <path d="M 450 200 L 450 120 M 450 130 L 470 130 L 470 170 L 450 170" stroke="#10b981" stroke-width="2" fill="none"/>
+  <path d="M 500 180 L 500 100 M 500 110 L 520 110 L 520 150 L 500 150" stroke="#ef4444" stroke-width="2" fill="none"/>
+  <!-- Smooth Overlay Line -->
+  <path d="M 280 270 Q 400 200, 600 130 T 950 90" fill="none" stroke="#38bdf8" stroke-width="3"/>
+
+  <!-- Metric Cards Below -->
+  <rect x="260" y="345" width="225" height="135" fill="#111827" rx="8"/>
+  <text x="280" y="375" font-family="sans-serif" font-size="12" fill="#94a3b8">Sharpe Ratio</text>
+  <text x="280" y="415" font-family="sans-serif" font-weight="800" font-size="28" fill="#10b981">2.14</text>
+
+  <rect x="507" y="345" width="225" height="135" fill="#111827" rx="8"/>
+  <text x="527" y="375" font-family="sans-serif" font-size="12" fill="#94a3b8">Max Drawdown</text>
+  <text x="527" y="415" font-family="sans-serif" font-weight="800" font-size="28" fill="#ef4444">-8.42%</text>
+
+  <rect x="755" y="345" width="225" height="135" fill="#111827" rx="8"/>
+  <text x="775" y="375" font-family="sans-serif" font-size="12" fill="#94a3b8">Total Return</text>
+  <text x="775" y="415" font-family="sans-serif" font-weight="800" font-size="28" fill="#38bdf8">+48.3%</text>
+</svg>

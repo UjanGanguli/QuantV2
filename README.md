@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="QuantEngine v2 Logo" width="200">
+<img src="assets/logo.svg" alt="QuantEngine v2 Logo" width="180">
 
 # QuantEngine v2 - Multi-Factor Quantitative Strategy Lab
 
@@ -12,25 +12,11 @@
 
 </div>
 
+<p align="center">
+  <img src="assets/preview_single_stock.svg" alt="QuantEngine v2 Dashboard Preview" width="100%">
+</p>
+
 A quantitative trading research and backtesting application built with Streamlit and Plotly for NSE (National Stock Exchange of India) equities. QuantEngine v2 combines graded multi-factor signals, trend and volatility regime detection, volatility-targeted position sizing, square-root market impact and NSE statutory cost modeling, walk-forward parameter optimization, block-bootstrap and HAC significance testing, and cross-sectional portfolio analytics.
-
-## Table of Contents
-
-1. Architecture
-2. Key Capabilities
-3. Quick Start
-4. Quantitative Methodology
-5. Dashboard Reference
-6. Configuration Parameters
-7. Performance Metrics
-8. Stock Universe
-9. Project Structure
-10. Authors and Maintainers
-11. Contributing
-12. Citation and Attribution
-13. Security
-14. Disclaimer
-15. License
 
 ## Architecture
 
@@ -121,14 +107,12 @@ flowchart TB
 4. Historical Weighted and Long-Short Backtests: Simulates historical rebalanced portfolios for all weighting methods plus dollar-neutral top-N vs bottom-N long-short portfolios with turnover costs, short-borrow drag, and rank hysteresis buffers.
 5. Newey-West HAC Information Coefficient: Evaluates rolling Spearman rank correlation at 5-day, 10-day, and 20-day forward horizons with autocorrelation-adjusted t-statistics.
 
-### Market News and Category Feed
+## Deployment, Releases, and Packaging
 
-1. Categorized Financial News: Browse recent headlines across India Equities and Indices, Banking and Financials, IT and Technology, Energy, Metals and Autos, Pharma and Consumer, Global Markets and Macro, and Commodities and FX, with recency filters, rule-based tone indicators, custom ticker filtering, and CSV export.
-2. Stock and Sector News Tab: On-demand headlines directly inside Single-Stock analysis alongside benchmark and test tabs.
-
-### Finance Glossary and Jargon Guide
-
-1. Interactive Beginner Guide: Searchable plain-English definitions covering 30+ return, risk and tail, technical indicator, portfolio, statistical validation, and NSE execution terms, with formulas, rules of thumb, examples, and CSV export.
+Regarding whether to publish packages, releases, or deployments:
+1. **Streamlit Cloud Deployment**: The application runs as an interactive Streamlit dashboard and is continuously deployed and live at [quantv2.streamlit.app](https://quantv2.streamlit.app/).
+2. **GitHub Releases**: Recommended for tagging stable milestones (e.g. `v2.0.0`) with release notes and changelogs so users can track versions.
+3. **PyPI Package**: Publishing as an installable library package is unnecessary since QuantV2 is an end-user application (`streamlit run app.py`) rather than a standalone importable Python library. Running locally via `git clone` and `pip install -r requirements.txt` or deploying via Streamlit Cloud is the standard workflow.
 
 ## Quick Start
 
