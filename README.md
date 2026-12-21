@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" alt="QuantEngine v2 Banner" width="100%">
+<img src="assets/logo.svg" alt="QuantEngine v2 Logo" width="200">
 
 # QuantEngine v2 - Multi-Factor Quantitative Strategy Lab
 
