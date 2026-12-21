@@ -1,15 +1,16 @@
 <div align="center">
 
+<img src="assets/banner.svg" alt="QuantEngine v2 Banner" width="100%">
+
 # QuantEngine v2 - Multi-Factor Quantitative Strategy Lab
 
 [![CI Status](https://github.com/UjanGanguli/QuantV2/actions/workflows/ci.yml/badge.svg)](https://github.com/UjanGanguli/QuantV2/actions/workflows/ci.yml)
 [![CodeQL Security](https://github.com/UjanGanguli/QuantV2/actions/workflows/codeql.yml/badge.svg)](https://github.com/UjanGanguli/QuantV2/actions/workflows/codeql.yml)
 [![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/)
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://quantv2.streamlit.app/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
-
-> **Logo and Banner Suggestion**: For an enterprise-grade fintech appearance, place a minimalist SVG banner at the top of the repository (e.g., a dark mode terminal background with a subtle cyan-to-green multi-factor equity curve and the monogram `QEv2`).
 
 A quantitative trading research and backtesting application built with Streamlit and Plotly for NSE (National Stock Exchange of India) equities. QuantEngine v2 combines graded multi-factor signals, trend and volatility regime detection, volatility-targeted position sizing, square-root market impact and NSE statutory cost modeling, walk-forward parameter optimization, block-bootstrap and HAC significance testing, and cross-sectional portfolio analytics.
 
