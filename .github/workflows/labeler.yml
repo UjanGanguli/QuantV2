@@ -21,7 +21,7 @@ jobs:
     steps:
       # No checkout step is used here, so pull request code is never run.
       - name: Label by changed paths
-        uses: actions/labeler@v5
+        uses: actions/labeler@v7
         with:
           repo-token: ${{ github.token }}
           sync-labels: false
