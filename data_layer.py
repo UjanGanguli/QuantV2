@@ -14,6 +14,12 @@ import yfinance as yf
 
 logger = logging.getLogger(__name__)
 
+
+def _safe_log_value(value: object) -> str:
+    """Return a single line log safe representation without control characters."""
+    text = str(value).replace("\r", "?").replace("\n", "?")
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
+
 REQUIRED_OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
 
 NEWS_CATEGORIES: Dict[str, Dict[str, object]] = {
@@ -92,7 +98,7 @@ def fetch_data(
         df.columns = df.columns.get_level_values(0)
     missing = [c for c in REQUIRED_OHLCV_COLS if c not in df.columns]
     if missing:
-        logger.warning("Incomplete OHLCV columns for %s (missing %s)", ticker, missing)
+        logger.warning("Incomplete OHLCV columns for %s (missing %s)", _safe_log_value(ticker), missing)
         return pd.DataFrame()
     return _prepare_ohlcv(df)
 
@@ -119,7 +125,7 @@ def fetch_multi(
     try:
         batch = yf.download(tickers, **dl_kwargs)
     except Exception as exc:
-        logger.warning("Batch yfinance download failed; falling back to per-ticker fetch: %s", exc)
+        logger.warning("Batch yfinance download failed; falling back to per-ticker fetch: %s", _safe_log_value(exc))
         batch = pd.DataFrame()
 
     if not batch.empty and isinstance(batch.columns, pd.MultiIndex):
@@ -129,13 +135,13 @@ def fetch_multi(
                 try:
                     t_frame = batch[t]
                     if not all(col in t_frame.columns for col in REQUIRED_OHLCV_COLS):
-                        logger.warning("Batch frame for %s missing required OHLCV columns; falling back.", t)
+                        logger.warning("Batch frame for %s missing required OHLCV columns; falling back.", _safe_log_value(t))
                         continue
                     sub = _prepare_ohlcv(t_frame)
                     if len(sub) > 100:
                         data[t] = sub
                 except Exception as exc:
-                    logger.warning("Failed extracting batch OHLCV for %s: %s", t, exc)
+                    logger.warning("Failed extracting batch OHLCV for %s: %s", _safe_log_value(t), _safe_log_value(exc))
 
     for t in tickers:
         if t not in data:
@@ -218,7 +224,7 @@ def fetch_ticker_news(ticker: str, category: str = "Stock News", max_items: int 
     try:
         raw_news = yf.Ticker(ticker).news or []
     except Exception as exc:
-        logger.warning("Failed fetching news for %s: %s", ticker, exc)
+        logger.warning("Failed fetching news for %s: %s", _safe_log_value(ticker), _safe_log_value(exc))
         return []
 
     items: List[dict] = []
