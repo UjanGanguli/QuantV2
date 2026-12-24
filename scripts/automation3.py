@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 QuantV2 contributors
 """Pure helpers and small command line checks for automation batch 3."""
 
 from __future__ import annotations
@@ -33,9 +35,11 @@ def changelog_label(title: str) -> str | None:
 def issue_form_errors(name: str, text: str) -> list[str]:
     """Validate the required top level keys of an issue form."""
     if name == "config.yml":
-        return [] if "blank_issues_enabled" in text or "contact_links" in text else [
-            "config.yml: expected blank_issues_enabled or contact_links"
-        ]
+        return (
+            []
+            if "blank_issues_enabled" in text or "contact_links" in text
+            else ["config.yml: expected blank_issues_enabled or contact_links"]
+        )
     errors = []
     for key in ("name:", "description:", "body:"):
         if not re.search(rf"^{re.escape(key)}", text, re.MULTILINE):
@@ -92,9 +96,7 @@ def flaky_tests(runs: list[dict[str, str]]) -> list[str]:
     for run in runs:
         for name, result in run.items():
             outcomes.setdefault(name, set()).add(result)
-    return sorted(
-        name for name, seen in outcomes.items() if "passed" in seen and seen - {"passed"}
-    )
+    return sorted(name for name, seen in outcomes.items() if "passed" in seen and seen - {"passed"})
 
 
 def junit_results(text: str) -> dict[str, str]:
@@ -137,11 +139,7 @@ def advisory_summary(alerts: list[dict]) -> str:
     """Summarise open dependabot alerts by severity."""
     counts: dict[str, int] = {}
     for alert in alerts:
-        severity = (
-            alert.get("security_advisory", {}).get("severity")
-            or alert.get("severity")
-            or "unknown"
-        )
+        severity = alert.get("security_advisory", {}).get("severity") or alert.get("severity") or "unknown"
         counts[severity] = counts.get(severity, 0) + 1
     if not counts:
         return "No open security advisories"
@@ -165,9 +163,7 @@ def main(argv: list[str]) -> int:
         return 1 if errors else 0
     if command == "urls":
         texts = [
-            path.read_text(encoding="utf-8", errors="ignore")
-            for path in root.rglob("*.md")
-            if ".git" not in path.parts
+            path.read_text(encoding="utf-8", errors="ignore") for path in root.rglob("*.md") if ".git" not in path.parts
         ]
         print("\n".join(external_urls(texts)))
         return 0
