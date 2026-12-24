@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 QuantV2 contributors
 """Offline tests for automation batch 3 helpers."""
 
 import hashlib
