@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 """Offline tests for the second automation batch helper scripts."""
 
