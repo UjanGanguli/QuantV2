@@ -1,0 +1,34 @@
+name: Link Check
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["**/*.md", ".github/workflows/link-check.yml"]
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: link-check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  links:
+    name: Check documentation links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Offline mode checks relative links only, so external site outages
+      # never fail a pull request. Scheduled runs use the same scope.
+      - name: Check relative Markdown links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress --include-fragments "**/*.md"
+          fail: true

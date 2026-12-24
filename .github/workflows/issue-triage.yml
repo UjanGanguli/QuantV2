@@ -1,0 +1,61 @@
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  triage:
+    name: Label and check for duplicates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Issue text is data only. Nothing from the issue is executed.
+      - name: Auto label and suggest possible duplicates
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const text = ((issue.title || '') + ' ' + (issue.body || '')).toLowerCase();
+            const existing = issue.labels.map((item) => item.name);
+            const labels = [];
+            if (/\b(bug|error|crash|fails?|broken|exception|traceback)\b/.test(text)) labels.push('bug');
+            if (/\b(feature|enhancement|add|support|request)\b/.test(text)) labels.push('enhancement');
+            if (/\b(docs?|documentation|readme|typo)\b/.test(text)) labels.push('documentation');
+            if (/\b(how|why|question|help)\b/.test(text)) labels.push('question');
+            const fresh = labels.filter((name) => !existing.includes(name));
+            if (fresh.length) {
+              await github.rest.issues.addLabels({
+                ...context.repo, issue_number: issue.number, labels: fresh,
+              }).catch(() => core.info('Some labels do not exist yet.'));
+            }
+            const words = (value) => new Set(
+              (value || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+                .split(/\s+/).filter((word) => word.length > 3));
+            const mine = words(issue.title);
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', per_page: 100,
+            });
+            const scored = open
+              .filter((other) => other.number !== issue.number && !other.pull_request)
+              .map((other) => {
+                const theirs = words(other.title);
+                const shared = [...mine].filter((word) => theirs.has(word)).length;
+                const score = shared / Math.max(1, Math.min(mine.size, theirs.size));
+                return { number: other.number, title: other.title, score };
+              })
+              .filter((item) => item.score >= 0.6)
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 3);
+            if (scored.length) {
+              const lines = scored.map((item) => '- #' + item.number + ' ' + item.title);
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: 'Possible duplicates to check before starting work:\n\n' + lines.join('\n'),
+              });
+            }

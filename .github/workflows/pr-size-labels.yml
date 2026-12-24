@@ -1,0 +1,43 @@
+name: Pull Request Size Labels
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label-size:
+    name: Label pull request size
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Metadata only. Pull request code is never checked out or executed.
+      - name: Apply size label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const total = pr.additions + pr.deletions;
+            const label = total < 10 ? 'size/XS'
+              : total < 50 ? 'size/S'
+              : total < 200 ? 'size/M'
+              : total < 500 ? 'size/L'
+              : 'size/XL';
+            const existing = pr.labels.map((item) => item.name)
+              .filter((name) => name.startsWith('size/') && name !== label);
+            for (const name of existing) {
+              await github.rest.issues.removeLabel({
+                ...context.repo, issue_number: pr.number, name,
+              }).catch(() => {});
+            }
+            await github.rest.issues.addLabels({
+              ...context.repo, issue_number: pr.number, labels: [label],
+            });
