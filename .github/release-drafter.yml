@@ -11,6 +11,32 @@ categories:
     labels: ["dependencies"]
   - title: "Maintenance"
     labels: ["ci", "tests", "chore"]
+autolabeler:
+  - label: "feature"
+    title:
+      - '/^feat(\(.+\))?:/'
+  - label: "fix"
+    title:
+      - '/^fix(\(.+\))?:/'
+  - label: "documentation"
+    title:
+      - '/^docs(\(.+\))?:/'
+    files:
+      - "docs/**"
+      - "*.md"
+  - label: "ci"
+    title:
+      - '/^(ci|build)(\(.+\))?:/'
+    files:
+      - ".github/workflows/**"
+  - label: "tests"
+    title:
+      - '/^test(\(.+\))?:/'
+    files:
+      - "tests/**"
+  - label: "chore"
+    title:
+      - '/^chore(\(.+\))?:/'
 change-template: "- $TITLE (#$NUMBER) by @$AUTHOR"
 change-title-escapes: '\<*_&'
 template: |
