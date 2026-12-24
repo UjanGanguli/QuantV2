@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 """Verify the latest benchmark market bar is recent."""
 
