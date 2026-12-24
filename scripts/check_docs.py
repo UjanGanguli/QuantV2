@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 """Validate Markdown files: balanced code fences and internal links."""
 
