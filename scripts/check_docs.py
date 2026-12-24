@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Validate Markdown files: balanced code fences and internal links."""
 
 from __future__ import annotations
