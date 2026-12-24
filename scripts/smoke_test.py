@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Scheduled offline smoke test for the core backtest path."""
 
 from __future__ import annotations
