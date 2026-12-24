@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Offline quickstart example using synthetic OHLCV data."""
 
 from __future__ import annotations
