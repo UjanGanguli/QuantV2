@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Verify the latest benchmark market bar is recent."""
 
 from __future__ import annotations
