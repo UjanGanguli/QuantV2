@@ -17,4 +17,4 @@ Linked Issue: Closes #
 - [ ] No API keys, credentials, or non-public proprietary data committed
 
 ## Licensing & Attribution Confirmation
-- [ ] I confirm this contribution is original work (or properly permitted) submitted under the project's [MIT License](LICENSE), preserving [NOTICE](NOTICE) and existing copyright/attribution notices.
+- [ ] I confirm this contribution is original work (or properly permitted) submitted under the project's [MIT License](../LICENSE), preserving [NOTICE](../NOTICE) and existing copyright/attribution notices.
