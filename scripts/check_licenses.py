@@ -1,4 +1,5 @@
-"""Fail when a direct dependency declares a non permissive license."""
+# SPDX-License-Identifier: MIT
+"""Fail when a direct dependency declares a non-permissive license."""
 
 from __future__ import annotations
 
@@ -7,12 +8,24 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-ALLOWED = ("mit", "bsd", "apache", "isc", "psf", "python software foundation", "mpl", "mozilla")
-BLOCKED = ("gpl", "agpl", "lgpl", "proprietary", "commercial")
+ALLOWED = (
+    "mit",
+    "bsd",
+    "apache",
+    "isc",
+    "psf",
+    "python software foundation",
+    "mpl",
+    "mozilla",
+    "zlib",
+    "unlicense",
+    "cc0",
+)
+BLOCKED = ("agpl", "lgpl", "gpl", "proprietary", "commercial")
 
 
 def classify_license(value: str) -> str:
-    """Classify license text as allowed, blocked or unknown."""
+    """Classify license text as allowed, blocked, or unknown."""
     text = value.lower()
     if any(term in text for term in BLOCKED):
         return "blocked"
@@ -34,8 +47,26 @@ def requirement_names(text: str) -> list[str]:
     return names
 
 
+def declared_license(info: metadata.PackageMetadata) -> str:
+    """Return concise declared license metadata for a package."""
+    expression = info.get("License-Expression")
+    if expression:
+        return expression
+    classifiers = [
+        classifier.rsplit("::", 1)[-1].strip()
+        for classifier in info.get_all("Classifier") or []
+        if classifier.startswith("License ::")
+    ]
+    if classifiers:
+        return " ".join(classifiers)
+    license_text = (info.get("License") or "").strip()
+    if len(license_text) <= 200:
+        return license_text
+    return license_text.splitlines()[0].strip()
+
+
 def license_errors(names: list[str]) -> list[str]:
-    """Return errors for installed packages with unsuitable licenses."""
+    """Return errors for packages with blocked or unknown licenses."""
     errors = []
     for name in names:
         try:
@@ -43,12 +74,13 @@ def license_errors(names: list[str]) -> list[str]:
         except metadata.PackageNotFoundError:
             errors.append(f"{name}: not installed, cannot verify license")
             continue
-        declared = " ".join(
-            filter(None, [info.get("License"), " ".join(info.get_all("Classifier") or [])])
-        )
+        declared = declared_license(info)
         verdict = classify_license(declared)
         if verdict != "allowed":
-            errors.append(f"{name}: license is {verdict} ({declared[:120] or 'not declared'})")
+            errors.append(
+                f"{name}: license is {verdict} "
+                f"({declared[:120] or 'not declared'})"
+            )
     return errors
 
 
