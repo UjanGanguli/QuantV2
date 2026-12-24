@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Performance regression guard for feature computation."""
 
 from __future__ import annotations
