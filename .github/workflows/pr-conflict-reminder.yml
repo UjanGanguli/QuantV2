@@ -1,0 +1,32 @@
+name: Pull Request Conflict Reminder
+
+on:
+  schedule:
+    - cron: "41 4 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    name: Remind on conflicting pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment once on each conflicting pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          marker="<!-- conflict-reminder -->"
+          gh pr list --repo "$REPO" --state open --json number,mergeable --jq '.[] | select(.mergeable == "CONFLICTING") | .number' |
+          while read -r number; do
+            if gh pr view "$number" --repo "$REPO" --json comments --jq '.comments[].body' | grep -qF "$marker"; then
+              continue
+            fi
+            gh pr comment "$number" --repo "$REPO" --body "$marker
+          This branch now conflicts with the base branch. Please rebase or merge the base branch and push again so review can continue."
+          done
