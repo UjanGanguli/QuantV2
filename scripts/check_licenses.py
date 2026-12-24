@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 """Fail when a direct dependency declares a non-permissive license."""
 
@@ -77,10 +78,7 @@ def license_errors(names: list[str]) -> list[str]:
         declared = declared_license(info)
         verdict = classify_license(declared)
         if verdict != "allowed":
-            errors.append(
-                f"{name}: license is {verdict} "
-                f"({declared[:120] or 'not declared'})"
-            )
+            errors.append(f"{name}: license is {verdict} ({declared[:120] or 'not declared'})")
     return errors
 
 
