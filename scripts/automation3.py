@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: 2026 QuantV2 contributors
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 """Pure helpers and small command line checks for automation batch 3."""
 
 from __future__ import annotations
