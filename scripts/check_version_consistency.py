@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 """Check version fields agree across CITATION.cff and pyproject.toml."""
 
