@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 QuantV2 contributors
 """Pure helpers and small command line checks for automation batch 3."""
 
