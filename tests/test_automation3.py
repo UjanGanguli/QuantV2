@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: 2026 QuantV2 contributors
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 """Offline tests for automation batch 3 helpers."""
 
 import hashlib
