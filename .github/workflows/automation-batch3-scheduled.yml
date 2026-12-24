@@ -1,0 +1,213 @@
+name: Automation Batch 3 Scheduled
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automation-batch3-scheduled
+  cancel-in-progress: false
+
+jobs:
+  release-draft-refresh:
+    name: Refresh draft release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Draft release notes
+        uses: release-drafter/release-drafter@6a93d829887aa2e0748befe2e808c66c0ec6e4c7 # v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-licence-audit:
+    name: Dependency licence audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Audit licences
+        run: python scripts/check_licenses.py
+
+  benchmark-history:
+    name: Benchmark history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run benchmark and record result
+        run: |
+          mkdir -p reports
+          python scripts/benchmark_backtest.py | tee reports/benchmark.txt
+          echo "commit ${{ github.sha }}" >> reports/benchmark.txt
+          cat reports/benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-history-${{ github.run_number }}
+          path: reports/benchmark.txt
+          retention-days: 90
+
+  documentation-link-audit:
+    name: Documentation external link audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check external links, report only
+        run: |
+          python scripts/automation3.py urls > urls.txt
+          while read -r url; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -I -L --max-time 15 "$url" || echo 000)
+            echo "$code $url"
+          done < urls.txt | tee link-audit.txt
+          grep -E "^(4|5|000)" link-audit.txt >> "$GITHUB_STEP_SUMMARY" || echo "All external links responded" >> "$GITHUB_STEP_SUMMARY"
+
+  security-advisory-check:
+    name: Security advisory check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Count open dependabot alerts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          count=$(gh api "repos/${{ github.repository }}/dependabot/alerts?state=open&per_page=100" --jq length || echo unknown)
+          echo "Open dependabot alerts: $count" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" != "0" ] && [ "$count" != "unknown" ]; then
+            echo "::warning::$count open dependabot alerts need review"
+          fi
+
+  example-data-refresh:
+    name: Example execution refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run quickstart example
+        run: |
+          mkdir -p reports
+          python examples/quickstart.py | tee reports/quickstart.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: example-output-${{ github.run_number }}
+          path: reports/quickstart.txt
+          retention-days: 30
+
+  label-cleanup-report:
+    name: Unused label report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Report labels unused on open items, never delete
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/labels?per_page=100" --jq '.[].name' | sort > all-labels.txt
+          gh api "repos/${{ github.repository }}/issues?state=open&per_page=100" --jq '.[].labels[].name' | sort -u > used-labels.txt
+          echo "Labels unused on open items, review before deleting:" >> "$GITHUB_STEP_SUMMARY"
+          comm -23 all-labels.txt used-labels.txt >> "$GITHUB_STEP_SUMMARY" || true
+
+  uptime-check:
+    name: Deployed app uptime check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping deployed app when APP_URL is configured
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "Set the APP_URL repository variable to enable the uptime check" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" -L --max-time 30 "$APP_URL" || echo 000)
+          echo "Uptime check returned $code for the deployed app" >> "$GITHUB_STEP_SUMMARY"
+          case "$code" in 2*|3*) exit 0 ;; *) exit 1 ;; esac
+
+  test-flake-report:
+    name: Test flake report
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run the suite three times
+        run: |
+          for run in 1 2 3; do
+            python -m pytest -q --junitxml="junit-$run.xml" || true
+          done
+          python scripts/automation3.py flaky junit-1.xml junit-2.xml junit-3.xml | tee flake-report.txt
+          cat flake-report.txt >> "$GITHUB_STEP_SUMMARY"
+
+  coverage-trend:
+    name: Coverage trend report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Measure coverage
+        run: |
+          python -m pytest -q --cov=. --cov-report=json:coverage.json || true
+          python scripts/automation3.py coverage coverage.json | tee coverage-trend.txt
+          cat coverage-trend.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-trend-${{ github.run_number }}
+          path: |
+            coverage.json
+            coverage-trend.txt
+          retention-days: 90
