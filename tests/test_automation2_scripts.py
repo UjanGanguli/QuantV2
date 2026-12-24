@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Offline tests for the second automation batch helper scripts."""
 
 import importlib.util
