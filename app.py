@@ -102,7 +102,7 @@ st.markdown("""
     .metric-label {
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.7rem;
-        color: #6b6b80;
+        color: #a8a8c0;
         text-transform: uppercase;
         letter-spacing: 1.5px;
         margin-bottom: 4px;
@@ -116,9 +116,25 @@ st.markdown("""
     }
 
     .metric-positive { color: #00e88f; }
-    .metric-negative { color: #ff4757; }
-    .metric-neutral { color: #5b7fff; }
-    .metric-highlight { color: #a855f7; }
+    .metric-negative { color: #ff6b78; }
+    .metric-neutral { color: #7c98ff; }
+    .metric-highlight { color: #c084fc; }
+
+    .metric-positive::before { content: "▲ "; font-size: 0.65em; vertical-align: middle; }
+    .metric-negative::before { content: "▼ "; font-size: 0.65em; vertical-align: middle; }
+
+    @media (prefers-color-scheme: light) {
+        .metric-card {
+            background: linear-gradient(145deg, #ffffff, #f3f4f6);
+            border: 1px solid #d1d5db;
+        }
+        .metric-label { color: #374151; }
+        .metric-value { color: #111827; }
+        .metric-positive { color: #047857; }
+        .metric-negative { color: #b91c1c; }
+        .metric-neutral { color: #1d4ed8; }
+        .metric-highlight { color: #6d28d9; }
+    }
 
     .signal-buy {
         background: rgba(0, 232, 143, 0.12);

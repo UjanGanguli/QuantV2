@@ -6,7 +6,7 @@
 
 import pytest
 
-from views.helpers import render_metric_card
+from views.helpers import contrast_ratio, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -41,3 +41,26 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert expected in html
     assert "<script>" not in html
     assert "<img" not in html
+
+
+@pytest.mark.parametrize(
+    "fg,bg",
+    [
+        # Dark theme metric card colors against #1a1a28
+        ("#a8a8c0", "#1a1a28"),
+        ("#e8e8ef", "#1a1a28"),
+        ("#00e88f", "#1a1a28"),
+        ("#ff6b78", "#1a1a28"),
+        ("#7c98ff", "#1a1a28"),
+        ("#c084fc", "#1a1a28"),
+        # Light theme metric card colors against #f3f4f6
+        ("#374151", "#f3f4f6"),
+        ("#111827", "#f3f4f6"),
+        ("#047857", "#f3f4f6"),
+        ("#b91c1c", "#f3f4f6"),
+        ("#1d4ed8", "#f3f4f6"),
+        ("#6d28d9", "#f3f4f6"),
+    ],
+)
+def test_metric_card_colors_meet_wcag_aa_contrast(fg, bg):
+    assert contrast_ratio(fg, bg) >= 4.5
