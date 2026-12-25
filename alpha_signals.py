@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Practical alpha signal helpers with bounded and validated outputs.
 
 Every helper is a pure calculation. Nothing here places an order or
