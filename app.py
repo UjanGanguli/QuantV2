@@ -13,6 +13,7 @@
 
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -574,10 +575,53 @@ def _render_disclaimer() -> None:
 # MAIN APP
 # ══════════════════════════════════════════════════════════════════
 
+_VALID_QUERY_TICKER_RE = re.compile(r"^[A-Z0-9&._^-]{1,24}$")
+
+
+def resolve_query_ticker(raw_ticker: Optional[str]) -> Optional[str]:
+    """Validate and normalize a ticker query parameter, returning None if invalid."""
+    if raw_ticker is None:
+        return None
+    if isinstance(raw_ticker, (list, tuple)):
+        raw_ticker = raw_ticker[0] if raw_ticker else ""
+    cleaned = str(raw_ticker).strip().upper()
+    if not cleaned or not _VALID_QUERY_TICKER_RE.match(cleaned):
+        return None
+    normalized = normalize_nse_ticker(cleaned)
+    if not normalized or not _VALID_QUERY_TICKER_RE.match(normalized):
+        return None
+    return normalized
+
+
+def _init_ticker_from_query_params() -> None:
+    """Initialize ticker widget state from URL query params once on first load."""
+    if st.session_state.get("_query_ticker_initialized"):
+        return
+    st.session_state["_query_ticker_initialized"] = True
+    resolved = resolve_query_ticker(st.query_params.get("ticker"))
+    if not resolved:
+        return
+    if resolved in STOCK_UNIVERSE:
+        st.session_state["w_selected_ticker"] = resolved
+        st.session_state["w_custom_ticker"] = ""
+    else:
+        st.session_state["w_custom_ticker"] = resolved
+
+
+def _sync_ticker_to_query_params(ticker: str) -> None:
+    """Persist the active ticker in URL query params for shareable links."""
+    resolved = resolve_query_ticker(ticker)
+    if not resolved:
+        return
+    if st.query_params.get("ticker") != resolved:
+        st.query_params["ticker"] = resolved
+
+
 def main():
     pending_preset = st.session_state.pop("_pending_preset_v2", None)
     if isinstance(pending_preset, dict):
         sync_preset_to_session_state(pending_preset)
+    _init_ticker_from_query_params()
 
     # ── SIDEBAR ──
     with st.sidebar:
@@ -660,6 +704,7 @@ def main():
             custom_ticker = normalize_nse_ticker(custom_ticker_raw)
             if custom_ticker:
                 selected_ticker = custom_ticker
+            _sync_ticker_to_query_params(selected_ticker)
             benchmark_choice = st.selectbox(
                 "Benchmark",
                 options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
