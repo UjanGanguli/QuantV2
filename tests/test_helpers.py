@@ -4,9 +4,12 @@
 """Offline tests for views.helpers."""
 
 
+import re
+from pathlib import Path
+
 import pytest
 
-from views.helpers import render_metric_card
+from views.helpers import render_accessible_image, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -41,3 +44,40 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert expected in html
     assert "<script>" not in html
     assert "<img" not in html
+
+
+def test_render_accessible_image_informative_and_decorative():
+    informative = render_accessible_image("assets/logo.png", "QuantEngine v2 logo", width="180")
+    assert 'alt="QuantEngine v2 logo"' in informative
+    assert 'aria-hidden="true"' not in informative
+    assert 'width="180"' in informative
+
+    decorative = render_accessible_image("assets/divider.png", decorative=True)
+    assert 'alt=""' in decorative
+    assert 'aria-hidden="true"' in decorative
+
+    with pytest.raises(ValueError, match="non-empty alt text"):
+        render_accessible_image("assets/logo.png", "   ")
+
+
+def test_repo_images_have_alt_text():
+    repo_root = Path(__file__).resolve().parent.parent
+    targets = [repo_root / "app.py", repo_root / "README.md"]
+    targets.extend((repo_root / "views").glob("*.py"))
+    targets.extend((repo_root / "docs").rglob("*.md"))
+
+    img_tag_re = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
+    alt_attr_re = re.compile(r'\balt\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
+    md_img_re = re.compile(r"!\[([^\]]*)\]\([^)]+\)")
+
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        for match in img_tag_re.finditer(text):
+            attrs = match.group(1)
+            alt_match = alt_attr_re.search(attrs)
+            assert alt_match is not None, f"Missing alt attribute in {path}: {match.group(0)}"
+            alt_val = (alt_match.group(1) or alt_match.group(2) or "").strip()
+            is_decorative = 'aria-hidden="true"' in attrs or "aria-hidden='true'" in attrs
+            assert alt_val or is_decorative, f"Empty alt without aria-hidden in {path}: {match.group(0)}"
+        for match in md_img_re.finditer(text):
+            assert match.group(1).strip(), f"Missing markdown image alt text in {path}: {match.group(0)}"

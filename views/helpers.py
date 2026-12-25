@@ -17,3 +17,21 @@ def render_metric_card(label: str, value: str, css_class: str = "") -> str:
             <div class="metric-value {safe_class}">{safe_value}</div>
         </div>
         """
+
+
+def render_accessible_image(
+    src: str,
+    alt: str = "",
+    *,
+    decorative: bool = False,
+    width: str | None = None,
+) -> str:
+    """Render an HTML image tag with explicit alt text or decorative aria-hidden attributes."""
+    safe_src = escape(src, quote=True)
+    width_attr = f' width="{escape(width, quote=True)}"' if width else ""
+    if decorative:
+        return f'<img src="{safe_src}" alt="" aria-hidden="true"{width_attr}>'
+    cleaned_alt = alt.strip()
+    if not cleaned_alt:
+        raise ValueError("Informative images must provide non-empty alt text.")
+    return f'<img src="{safe_src}" alt="{escape(cleaned_alt, quote=True)}"{width_attr}>'
