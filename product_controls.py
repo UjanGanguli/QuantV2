@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
 """Product helpers for clear research presentation and safe exploration."""
 
 from __future__ import annotations
