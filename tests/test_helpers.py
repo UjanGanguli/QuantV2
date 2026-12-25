@@ -6,7 +6,7 @@
 
 import pytest
 
-from views.helpers import render_metric_card
+from views.helpers import get_print_friendly_css, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -41,3 +41,11 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert expected in html
     assert "<script>" not in html
     assert "<img" not in html
+
+
+def test_get_print_friendly_css_disabled_and_enabled():
+    assert get_print_friendly_css(False) == ""
+    css = get_print_friendly_css(True)
+    assert "stSidebar" in css
+    assert "@media print" in css
+    assert "overflow: visible" in css

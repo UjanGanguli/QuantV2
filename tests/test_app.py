@@ -578,3 +578,22 @@ def test_open_source_governance_and_attribution_files():
         assert "SPDX-FileCopyrightText: 2026 Ujan Ganguli" in header, f"Missing SPDX copyright in {py_path}"
         assert "SPDX-License-Identifier: MIT" in header, f"Missing SPDX license id in {py_path}"
 
+
+def test_print_friendly_summary_toggle():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=20)
+    assert not at.exception
+    toggle = at.toggle(key="w_print_friendly")
+    assert toggle.label == "Print-Friendly Summary"
+    assert toggle.value is False
+
+    toggle.set_value(True).run(timeout=20)
+    assert not at.exception
+    assert any("stSidebar" in m.value and "@media print" in m.value for m in at.markdown)
+
+    at.toggle(key="w_print_friendly").set_value(False).run(timeout=20)
+    assert not at.exception
+    assert not any("stSidebar" in m.value and "@media print" in m.value for m in at.markdown)
+
+
