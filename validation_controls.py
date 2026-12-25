@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Validation controls that make research claims harder to overstate."""
 
 from __future__ import annotations
