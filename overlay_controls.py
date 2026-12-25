@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
 """Overlay and allocation controls with conservative caps."""
 
 from __future__ import annotations
