@@ -14,6 +14,10 @@ This repository is created and owned by Ujan Ganguli with Shashank Singh serving
    By submitting a pull request, you certify that your contribution is your own original work and agree to distribute it under the MIT License.
    Do not submit proprietary trading code, restricted market data, credentials, or third-party copyleft snippets.
 
+## Claim an Issue
+
+New contributors should read the [collaborator guide](docs/collaborator_guide.md) first. Comment on one issue with your plan and wait for a maintainer to confirm the claim before you begin. A maintainer can then assign the issue and add the claimed label. If plans change or work gets blocked, comment on the issue so the status stays clear for everyone.
+
 ## Development Workflow
 
 1. Open or Pick an Issue First: Start with a GitHub Issue before writing code so maintainers can align on scope.

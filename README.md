@@ -22,6 +22,10 @@ QuantEngine v2 is an institutional-grade quantitative trading research and backt
 
 The live application is hosted on Streamlit Community Cloud at [quantv2.streamlit.app](https://quantv2.streamlit.app/).
 
+## Start Contributing
+
+New here? Start with the [collaborator guide](docs/collaborator_guide.md), then browse [good first issues](https://github.com/UjanGanguli/QuantV2/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [help wanted issues](https://github.com/UjanGanguli/QuantV2/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Comment on one issue with your plan and wait for a maintainer to confirm the claim before you begin. The [contributing guide](CONTRIBUTING.md) covers setup, tests and pull request expectations, and [AUTHORS.md](AUTHORS.md) records contributor credits.
+
 ## How QuantEngine v2 Works
 
 ```mermaid
