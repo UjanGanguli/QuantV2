@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
 """Delivery automation checks for releases and repository health."""
 
 from __future__ import annotations
