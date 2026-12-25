@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
 """Portfolio controls with paper trading safety as the default."""
 
 from __future__ import annotations
