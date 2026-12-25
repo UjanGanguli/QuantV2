@@ -6,7 +6,7 @@
 
 import pytest
 
-from views.helpers import render_metric_card
+from views.helpers import count_active_holdings, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -41,3 +41,11 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert expected in html
     assert "<script>" not in html
     assert "<img" not in html
+
+
+def test_count_active_holdings_excludes_zero_and_handles_empty():
+    assert count_active_holdings(None) == 0
+    assert count_active_holdings({}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.0, "TCS.NS": 0}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.6, "TCS.NS": 0.4, "INFY.NS": 0.0}) == 2
+    assert count_active_holdings({"RELIANCE.NS": 1.0}) == 1
