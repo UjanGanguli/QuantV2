@@ -47,7 +47,7 @@ from quant_engine import (
     run_backtest,
     run_walk_forward,
 )
-from views.helpers import render_metric_card
+from views.helpers import render_metric_card, short_window_warning
 from views.news import render_news_cards
 
 
@@ -264,6 +264,9 @@ def _render_single_stock_results(
             f"Window: {window_lbl} | MA {ctx.get('ma_fast')}/{ctx.get('ma_slow')} | "
             f"Exec: {ctx.get('execution_timing')} | Cost: {ctx.get('cost_bps')} bps"
         )
+        window_warn = short_window_warning(len(res["raw_df"]))
+        if window_warn:
+            st.warning(window_warn)
         if current_params is not None:
             stale = any([
                 current_params.get("selected_ticker") != ctx.get("selected_ticker"),
