@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
 """Engineering controls for safer packages and services and releases."""
 
 from __future__ import annotations
