@@ -1,0 +1,50 @@
+name: Improvements
+
+on:
+  pull_request:
+    paths:
+      - "alpha_signals.py"
+      - "validation_controls.py"
+      - "data_controls.py"
+      - "portfolio_controls.py"
+      - "product_controls.py"
+      - "engineering_controls.py"
+      - "tests/test_alpha_signals.py"
+      - "tests/test_validation_controls.py"
+      - "tests/test_data_controls.py"
+      - "tests/test_portfolio_controls.py"
+      - "tests/test_product_controls.py"
+      - "tests/test_engineering_controls.py"
+      - ".github/workflows/improvements.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: improvements-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test runner
+        run: python -m pip install pytest
+      - name: Run available improvement tests
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(tests/test_alpha_signals.py tests/test_validation_controls.py tests/test_data_controls.py tests/test_portfolio_controls.py tests/test_product_controls.py tests/test_engineering_controls.py)
+          existing=()
+          for file in "${files[@]}"; do
+            if [ -f "$file" ]; then existing+=("$file"); fi
+          done
+          python -m pytest "${existing[@]}" -q
