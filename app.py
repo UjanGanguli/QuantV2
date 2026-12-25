@@ -33,6 +33,7 @@ from quant_engine import (
     normalize_nse_ticker,
 )
 from views import (
+    FACTOR_TOOLTIPS,
     handle_cross_sectional_mode,
     handle_finance_glossary_mode,
     handle_market_news_mode,
@@ -782,9 +783,18 @@ def main():
                 )
 
             st.markdown("###### Factor Weights")
-            wt_mom = st.slider("Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom")
-            wt_mr = st.slider("Mean Reversion", 0.0, 2.0, 1.0, 0.1, key="w_wt_mr")
-            wt_vol = st.slider("Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol")
+            wt_mom = st.slider(
+                "Momentum", 0.0, 2.0, 1.0, 0.1, key="w_wt_mom",
+                help=FACTOR_TOOLTIPS["momentum"],
+            )
+            wt_mr = st.slider(
+                "Mean Reversion", 0.0, 2.0, 1.0, 0.1, key="w_wt_mr",
+                help=FACTOR_TOOLTIPS["mean_reversion"],
+            )
+            wt_vol = st.slider(
+                "Volume Breakout", 0.0, 2.0, 1.0, 0.1, key="w_wt_vol",
+                help=FACTOR_TOOLTIPS["volume"],
+            )
 
             st.markdown("---")
             with st.expander("Risk Management", expanded=False):
