@@ -51,7 +51,7 @@ def test_get_print_friendly_css_disabled_and_enabled():
     assert "overflow: visible" in css
 
     
-    def test_count_active_holdings_excludes_zero_and_handles_empty():
+def test_count_active_holdings_excludes_zero_and_handles_empty():
     assert count_active_holdings(None) == 0
     assert count_active_holdings({}) == 0
     assert count_active_holdings({"RELIANCE.NS": 0.0, "TCS.NS": 0}) == 0
