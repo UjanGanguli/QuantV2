@@ -78,7 +78,7 @@ def get_print_friendly_css(enabled: bool) -> str:
     """
 
   
-  def count_active_holdings(weights: Mapping[str, float] | None) -> int:
+def count_active_holdings(weights: Mapping[str, float] | None) -> int:
     """Count portfolio holdings with a strictly positive final weight."""
     if not weights:
         return 0
