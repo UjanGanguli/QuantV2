@@ -77,7 +77,7 @@ def get_print_friendly_css(enabled: bool) -> str:
     </style>
     """
 
-  
+
 def render_accessible_image(
     src: str,
     alt: str = "",
