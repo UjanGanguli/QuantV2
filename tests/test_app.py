@@ -597,7 +597,7 @@ def test_print_friendly_summary_toggle():
     assert not any("stSidebar" in m.value and "@media print" in m.value for m in at.markdown)
 
     
-    def test_resolve_query_ticker_validation():
+def test_resolve_query_ticker_validation():
     assert app.resolve_query_ticker(None) is None
     assert app.resolve_query_ticker("") is None
     assert app.resolve_query_ticker("   ") is None
@@ -610,7 +610,7 @@ def test_print_friendly_summary_toggle():
 
 def test_query_param_ticker_roundtrip_and_invalid_fallback():
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-
+    
     # Opening a shared link selects the ticker from the address
     at = AppTest.from_file(str(app_path))
     at.query_params["ticker"] = "TCS"
@@ -618,12 +618,12 @@ def test_query_param_ticker_roundtrip_and_invalid_fallback():
     assert not at.exception
     assert at.sidebar.selectbox(key="w_selected_ticker").value == "TCS.NS"
     assert at.query_params["ticker"] == "TCS.NS"
-
+    
     # Changing ticker updates the address
     at.sidebar.selectbox(key="w_selected_ticker").set_value("INFY.NS").run(timeout=20)
     assert not at.exception
     assert at.query_params["ticker"] == "INFY.NS"
-
+    
     # Invalid values fall back cleanly to the default without breaking the page
     at_bad = AppTest.from_file(str(app_path))
     at_bad.query_params["ticker"] = "INVALID!!!"
@@ -631,5 +631,5 @@ def test_query_param_ticker_roundtrip_and_invalid_fallback():
     assert not at_bad.exception
     default_ticker = list(app.STOCK_UNIVERSE.keys())[0]
     assert at_bad.sidebar.selectbox(key="w_selected_ticker").value == default_ticker
-
-
+    
+    
