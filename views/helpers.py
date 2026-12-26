@@ -3,6 +3,7 @@
 
 """Shared HTML/Markdown card rendering helpers."""
 
+from collections.abc import Mapping
 from html import escape
 
 
@@ -36,3 +37,10 @@ def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
     l2 = _relative_luminance(bg_hex)
     lighter, darker = max(l1, l2), min(l1, l2)
     return (lighter + 0.05) / (darker + 0.05)
+
+  
+  def count_active_holdings(weights: Mapping[str, float] | None) -> int:
+    """Count portfolio holdings with a strictly positive final weight."""
+    if not weights:
+        return 0
+    return sum(1 for weight in weights.values() if weight and weight > 0)
