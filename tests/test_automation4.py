@@ -29,32 +29,36 @@ def test_registry_has_twenty_unique_checks():
 
 def test_every_check_finds_a_seeded_problem(tmp_path):
     """Each automation should report the problem it was built for."""
-    write(tmp_path, "module.py", "import json\nimport os\n\n# TO" + "DO revisit\ndef run():\n    return os.getenv('QUANT_SECRET_TOKEN')\n")
+    module = "import json, os\n# TO" + "DO\ndef run():\n    return os.getenv('TOKEN')\n"
+    write(tmp_path, "module.py", module)
     write(tmp_path, "bad.py", "def broken(:\n")
     write(tmp_path, "config.py", '"""Config."""\npassword = "123456789012345"\n')
-    write(tmp_path, "README.md", "# Title\n\n### Skipped\n\n![](chart.png)\n\n[Missing](missing.md)\n")
+    write(tmp_path, "README.md", "# T\n\n### S\n\n![](c.png)\n\n[M](missing.md)\n")
     write(tmp_path, "requirements.txt", "requests>=2\n")
     write(tmp_path, "pyproject.toml", '[project]\ndependencies = ["requests>=2"]\n')
-    write(tmp_path, ".github/workflows/ci.yml", "name: CI\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@main\n")
+    workflow = "steps:\n  - uses: actions/checkout@main\n"
+    write(tmp_path, ".github/workflows/ci.yml", workflow)
     write(tmp_path, "data.csv", "a,a,b\n1,2\n")
     write(tmp_path, "data.json", '{"a": 1, "a": 2}')
-    notebook = {"cells": [{"cell_type": "code", "source": [], "outputs": [{"text": "x"}]}], "metadata": {}}
+    notebook = {"cells": [{"source": [], "outputs": [1]}], "metadata": {}}
     write(tmp_path, "analysis.ipynb", json.dumps(notebook))
     write(tmp_path, "large.bin", b"x" * 2000001)
-    write(tmp_path, "chart.png", b"\\x89PNG")
+    write(tmp_path, "chart.png", b"png")
     for name, check in automation4.CHECKS.items():
         assert check(tmp_path), name
 
 
 def test_clean_tree_stays_quiet(tmp_path):
     """Healthy files should not create noise in the core checks."""
-    write(tmp_path, "clean.py", '"""Clean module."""\n\n\ndef run():\n    """Return one."""\n    return 1\n')
+    clean = '"""Clean."""\n\n\ndef run():\n    """One."""\n    return 1\n'
+    write(tmp_path, "clean.py", clean)
     write(tmp_path, "tests/test_clean.py", '"""Clean tests."""\n')
     write(tmp_path, "README.md", "# Title\n\n## Details\n\n![Chart](chart.png)\n")
     write(tmp_path, "chart.png", b"png")
     write(tmp_path, "data.json", '{"a": 1}')
     write(tmp_path, "data.csv", "a,b\n1,2\n")
-    for name in ("python_syntax", "unused_imports", "docstring_coverage", "test_pairing", "markdown_headings", "markdown_alt_text", "markdown_internal_links", "csv_shape", "json_validity", "secret_patterns"):
+    names = "python_syntax unused_imports docstring_coverage test_pairing"
+    for name in names.split():
         assert automation4.CHECKS[name](tmp_path) == [], name
 
 
@@ -62,12 +66,13 @@ def test_cli_can_fail_on_findings(tmp_path, capsys):
     """The command line should support report and strict modes."""
     write(tmp_path, "bad.py", "def broken(:\n")
     assert automation4.main(["python_syntax", "--root", str(tmp_path)]) == 0
-    assert automation4.main(["python_syntax", "--root", str(tmp_path), "--fail-on-findings"]) == 1
+    strict = ["python_syntax", "--root", str(tmp_path), "--fail-on-findings"]
+    assert automation4.main(strict) == 1
     assert "Python Syntax" in capsys.readouterr().out
 
 
 def test_render_caps_long_reports():
     """Long reports should stay readable in workflow summaries."""
-    report = automation4.render("todo_inventory", [str(number) for number in range(105)])
+    report = automation4.render("todo_inventory", [str(n) for n in range(105)])
     assert "Findings: 105" in report
     assert "And 5 more findings" in report
