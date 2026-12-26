@@ -15,7 +15,7 @@
 </div>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/UjanGanguli/QuantV2/main/assets/preview_single_stock.png" alt="QuantEngine v2 Dashboard Preview" width="100%">
+  <img src="https://raw.githubusercontent.com/UjanGanguli/QuantV2/main/assets/preview_single_stock.png" alt="QuantEngine v2 single-stock dashboard preview showing candlestick chart, signals, and performance metrics" width="100%">
 </p>
 
 QuantEngine v2 is an institutional-grade quantitative trading research and backtesting platform built for NSE (National Stock Exchange of India) equities. It combines graded multi-factor alpha signals, market regime classification, volatility-targeted position sizing, square-root market impact and NSE statutory cost modeling, walk-forward parameter optimization, block-bootstrap significance testing, and cross-sectional portfolio analytics.
