@@ -38,8 +38,8 @@ def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
     lighter, darker = max(l1, l2), min(l1, l2)
     return (lighter + 0.05) / (darker + 0.05)
 
-  
-  def count_active_holdings(weights: Mapping[str, float] | None) -> int:
+
+def count_active_holdings(weights: Mapping[str, float] | None) -> int:
     """Count portfolio holdings with a strictly positive final weight."""
     if not weights:
         return 0
