@@ -107,7 +107,7 @@ def unused_imports(root: Path) -> list[str]:
         used |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                names = [(a.asname or a.name.split('.')[0], a.name) for a in node.names]
+                names = [(a.asname or a.name.split(".")[0], a.name) for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
                 names = [(a.asname or a.name, a.name) for a in node.names if a.name != "*"]
             else:
@@ -167,8 +167,8 @@ def dependency_overlap(root: Path) -> list[str]:
     project = root / "pyproject.toml"
     if not project.exists():
         return []
-    declared = {name.lower().replace("_", "-") for name in re.findall(r'"([A-Za-z0-9_.-]+)(?:[<>=!~\[])', read(project))}
-    return [f"{name} is declared in requirements and pyproject.toml" for name in sorted(required & declared)]
+    names = re.findall(r'"([\w.-]+)[<>=!~\[]', read(project))
+    return sorted(required & {n.lower().replace("_", "-") for n in names})
 
 
 def markdown_files(root: Path) -> list[Path]:
