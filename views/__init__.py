@@ -5,8 +5,7 @@
 
 from .cross_sectional import handle_cross_sectional_mode
 from .glossary import handle_finance_glossary_mode
-from .helpers import get_print_friendly_css, render_metric_card
-from .helpers import count_active_holdings
+from .helpers import count_active_holdings, get_print_friendly_css, render_metric_card
 from .news import handle_market_news_mode, render_news_cards
 from .single_stock import handle_single_stock_mode
 
