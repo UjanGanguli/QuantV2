@@ -34,6 +34,8 @@ FACTOR_TOOLTIPS: dict[str, str] = {
         "Weighted, regime- and quality-adjusted composite of Momentum, Mean Reversion, and Volume Breakout factor scores."
     ),
 }
+
+
 def get_print_friendly_css(enabled: bool) -> str:
     """Return print-friendly layout CSS when enabled, or empty string when disabled."""
     if not enabled:
