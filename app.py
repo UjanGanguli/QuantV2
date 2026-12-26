@@ -34,6 +34,7 @@ from quant_engine import (
     normalize_nse_ticker,
 )
 from views import (
+    get_print_friendly_css,
     handle_cross_sectional_mode,
     handle_finance_glossary_mode,
     handle_market_news_mode,
@@ -1036,6 +1037,14 @@ def main():
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
     st.markdown('<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
+    print_friendly = st.toggle(
+        "Print-Friendly Summary",
+        value=False,
+        key="w_print_friendly",
+        help="Hide sidebar navigation and controls for a clean, print-ready summary layout.",
+    )
+    if print_friendly:
+        st.markdown(get_print_friendly_css(True), unsafe_allow_html=True)
 
     if mode == "Finance Glossary":
         handle_finance_glossary_mode(selected_category=glossary_topic)

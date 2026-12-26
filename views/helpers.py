@@ -20,6 +20,64 @@ def render_metric_card(label: str, value: str, css_class: str = "") -> str:
         """
 
 
+def get_print_friendly_css(enabled: bool) -> str:
+    """Return print-friendly layout CSS when enabled, or empty string when disabled."""
+    if not enabled:
+        return ""
+    return """
+    <style>
+        section[data-testid="stSidebar"],
+        header[data-testid="stHeader"],
+        [data-testid="stToolbar"],
+        .stDownloadButton,
+        .no-print {
+            display: none !important;
+        }
+        .stApp,
+        .block-container {
+            background: #ffffff !important;
+            color: #111827 !important;
+            max-width: 100% !important;
+            padding-top: 1rem !important;
+        }
+        .metric-card,
+        .explain-box,
+        .explain-box-warn,
+        .explain-box-purple {
+            background: #ffffff !important;
+            border: 1px solid #d1d5db !important;
+            color: #111827 !important;
+            break-inside: avoid;
+        }
+        .metric-label {
+            color: #374151 !important;
+        }
+        .metric-value {
+            color: #111827 !important;
+        }
+        [data-testid="stDataFrame"],
+        .stDataFrame {
+            overflow: visible !important;
+        }
+        @media print {
+            [data-testid="stToggle"],
+            .stButton,
+            .stDownloadButton,
+            section[data-testid="stSidebar"],
+            header[data-testid="stHeader"],
+            [data-testid="stToolbar"],
+            footer {
+                display: none !important;
+            }
+            .block-container {
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+        }
+    </style>
+    """
+
+
 def render_accessible_image(
     src: str,
     alt: str = "",
