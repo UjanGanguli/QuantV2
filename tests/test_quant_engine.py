@@ -569,5 +569,44 @@ def test_top_drawdowns_wf_objectives_and_portfolio_next_open_nse():
     assert not bt_open_nse["equity"].equals(bt_close_nse["equity"])
 
 
+@pytest.fixture
+def empty_price_history() -> pd.DataFrame:
+    """Return an empty OHLCV price history DataFrame with standard columns."""
+    return pd.DataFrame(
+        {
+            "Open": pd.Series(dtype=float),
+            "High": pd.Series(dtype=float),
+            "Low": pd.Series(dtype=float),
+            "Close": pd.Series(dtype=float),
+            "Volume": pd.Series(dtype=float),
+        },
+        index=pd.DatetimeIndex([], name="Date"),
+    )
+
+
+def test_empty_price_history_produces_empty_features_and_metrics(empty_price_history):
+    featured = compute_features(empty_price_history)
+    assert featured.empty
+    assert "RSI" in featured.columns
+
+    metrics = compute_metrics(empty_price_history["Close"])
+    assert metrics == {}
+
+    drawdowns = compute_top_drawdowns(empty_price_history["Close"])
+    assert drawdowns.empty
+
+
+def test_preprocess_universe_skips_empty_price_history_and_keeps_valid_stocks(empty_price_history):
+    valid_df = make_synthetic_ohlcv(n_days=140, seed=101)
+    processed = preprocess_universe(
+        {"EMPTY.NS": empty_price_history, "RELIANCE.NS": valid_df},
+        min_bars=60,
+    )
+    assert "EMPTY.NS" not in processed
+    assert "RELIANCE.NS" in processed
+    assert not processed["RELIANCE.NS"].empty
+
+
+
 
 

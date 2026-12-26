@@ -633,3 +633,16 @@ def test_query_param_ticker_roundtrip_and_invalid_fallback():
     assert at_bad.sidebar.selectbox(key="w_selected_ticker").value == default_ticker
 
 
+def test_single_stock_run_shows_clear_error_on_empty_price_history():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    with patch("views.single_stock.fetch_data", return_value=pd.DataFrame()):
+        at = AppTest.from_file(str(app_path))
+        at.run(timeout=20)
+        run_buttons = [b for b in at.sidebar.button if b.label == "Run Strategy"]
+        assert run_buttons
+        run_buttons[0].click().run(timeout=20)
+        assert not at.exception
+        assert any("Could not fetch data" in err.value for err in at.error)
+
+
+
