@@ -469,8 +469,26 @@ def test_finance_glossary_mode_renders_and_filters():
 
     at.text_input(key="w_glossary_search_main").set_value("Expected Shortfall").run(timeout=20)
     assert not at.exception
-    assert any("CVaR (Conditional VaR / Expected Shortfall)" in m.value for m in at.markdown)
+    assert any("CVaR (Conditional VaR / <mark>Expected Shortfall</mark>)" in m.value for m in at.markdown)
     assert not any("MACD Histogram" in m.value for m in at.markdown)
+
+
+def test_highlight_glossary_match_preserves_case_and_escapes_html():
+    from views.glossary import highlight_glossary_match
+
+    # Empty or whitespace query leaves text escaped and unhighlighted
+    assert highlight_glossary_match("Sharpe Ratio", "   ") == "Sharpe Ratio"
+
+    # Case-insensitive match preserves original casing
+    highlighted = highlight_glossary_match("Sharpe Ratio & Sortino", "sharpe")
+    assert highlighted == "<mark>Sharpe</mark> Ratio &amp; Sortino"
+
+    # Regex metacharacters and HTML payloads are safely escaped
+    special = highlight_glossary_match("Formula (A + B) < 10", "(a + b)")
+    assert special == "Formula <mark>(A + B)</mark> &lt; 10"
+    xss = highlight_glossary_match("Test <script>alert(1)</script>", "<script>")
+    assert "<script>" not in xss
+    assert "<mark>&lt;script&gt;</mark>" in xss
 
 
 def test_holdings_correlation_plot_and_wf_sidebar_controls():
