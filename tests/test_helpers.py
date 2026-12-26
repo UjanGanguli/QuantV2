@@ -7,7 +7,7 @@
 import pytest
 
 from views.helpers import contrast_ratio, render_metric_card
-from views.helpers import count_active_holdings, render_metric_card
+from views.helpers import count_active_holdings
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -65,6 +65,8 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
 )
 def test_metric_card_colors_meet_wcag_aa_contrast(fg, bg):
     assert contrast_ratio(fg, bg) >= 4.5
+
+
 def test_count_active_holdings_excludes_zero_and_handles_empty():
     assert count_active_holdings(None) == 0
     assert count_active_holdings({}) == 0
