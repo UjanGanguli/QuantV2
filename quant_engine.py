@@ -740,7 +740,7 @@ def _score_sharpe(equity: pd.Series) -> float:
 
 def _score_wf_equity(equity: pd.Series, objective: str = "sharpe") -> float:
     returns = equity.pct_change().dropna()
-    if len(returns) < 5 or equity.iloc[0] <= 0:
+    if len(returns) < 5 or (equity <= 0).any():
         return -999.0
     if objective == "total_return":
         return float(equity.iloc[-1] / equity.iloc[0] - 1.0)
@@ -1279,8 +1279,16 @@ def compute_metrics(
     benchmark_returns: Optional[pd.Series] = None,
     risk_free_rate: float = 0.0,
 ) -> dict:
-    """Compute return, risk, drawdown, and benchmark-relative analytics."""
-    returns = equity.pct_change().dropna()
+    """Compute return, risk, drawdown, and benchmark-relative analytics.
+
+    Equity at or below zero counts as a total loss, so the drawdown never exceeds 100%.
+    """
+    equity = equity.clip(lower=0.0)
+    if len(equity) < 3 or equity.iloc[0] <= 0:
+        return {}
+
+    # A return measured from zero equity is undefined (inf or NaN), so leave it out.
+    returns = equity.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     if len(returns) < 2:
         return {}
 
