@@ -11,11 +11,13 @@ import pytest
 
 from views.helpers import (
     FACTOR_TOOLTIPS,
+MIN_TRADING_DAYS_WARNING,
   contrast_ratio,
     count_active_holdings,
     get_print_friendly_css,
     render_accessible_image,
     render_metric_card,
+short_window_warning,
 )
 
 
