@@ -10,7 +10,11 @@ from pathlib import Path
 import pytest
 
 from views.helpers import (
-  contrast_ratio, count_active_holdings, get_print_friendly_css, render_accessible_image, render_metric_card,
+      contrast_ratio,
+    count_active_holdings,
+    get_print_friendly_css,
+    render_accessible_image,
+    render_metric_card,
 )
 
 
@@ -55,7 +59,7 @@ def test_get_print_friendly_css_disabled_and_enabled():
     assert "@media print" in css
     assert "overflow: visible" in css
 
-    
+
 def test_render_accessible_image_informative_and_decorative():
     informative = render_accessible_image("assets/logo.png", "QuantEngine v2 logo", width="180")
     assert 'alt="QuantEngine v2 logo"' in informative
