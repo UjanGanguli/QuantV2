@@ -7,7 +7,7 @@
 import pytest
 
 from views.helpers import get_print_friendly_css, render_metric_card
-from views.helpers import count_active_holdings, render_metric_card
+from views.helpers import count_active_holdings
 
 
 def test_render_metric_card_shows_label_and_value():
