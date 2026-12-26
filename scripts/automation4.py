@@ -18,7 +18,7 @@ from urllib.parse import unquote
 
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"}
 TEXT_SUFFIXES = {".py", ".md", ".txt", ".yml", ".yaml", ".toml", ".json", ".cfg", ".ini", ".sh"}
-BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".parquet", ".pkl", ".pickle", ".db", ".sqlite", ".xlsx", ".bin", ".exe", ".dll", ".so"}
+BINARY_SUFFIXES = set(".png .jpg .jpeg .gif .pdf .zip .gz .parquet .pkl .db .xlsx .bin".split())
 MAX_FINDINGS = 100
 
 
@@ -136,7 +136,7 @@ def test_pairing(root: Path) -> list[str]:
     test_names = " ".join(p.stem for p in files(root, {".py"}) if "test" in p.parts or p.stem.startswith("test_"))
     out = []
     for path in files(root, {".py"}):
-        if path.name == "__init__.py" or "tests" in path.parts or "scripts" in path.parts or path.stem.startswith("test_"):
+        if {"tests", "scripts", "__init__.py"} & set(path.parts) or path.stem[:5] == "test_":
             continue
         if path.stem not in test_names:
             out.append(f"{rel(root, path)} has no similarly named test")
@@ -158,7 +158,7 @@ def requirement_lines(root: Path) -> list[tuple[Path, int, str]]:
 
 def requirements_pins(root: Path) -> list[str]:
     """Report dependencies that are not pinned to one version."""
-    return [f"{rel(root, p)}:{n} {line} is not pinned with ==" for p, n, line in requirement_lines(root) if "==" not in line]
+    return [f"{p.name}:{n} unpinned" for p, n, line in requirement_lines(root) if "==" not in line]
 
 
 def dependency_overlap(root: Path) -> list[str]:
@@ -232,7 +232,7 @@ def workflow_files(root: Path) -> list[Path]:
 
 def workflow_permissions(root: Path) -> list[str]:
     """Report workflows without an explicit permissions block."""
-    return [f"{rel(root, p)} has no explicit permissions" for p in workflow_files(root) if not re.search(r"(?m)^permissions:", read(p))]
+    return [p.name for p in workflow_files(root) if not re.search(r"(?m)^permissions:", read(p))]
 
 
 def workflow_action_pins(root: Path) -> list[str]:
@@ -250,7 +250,7 @@ def workflow_action_pins(root: Path) -> list[str]:
 
 def workflow_timeouts(root: Path) -> list[str]:
     """Report workflows with no job timeout anywhere."""
-    return [f"{rel(root, p)} has no timeout" for p in workflow_files(root) if "timeout-minutes:" not in read(p)]
+    return [p.name for p in workflow_files(root) if "timeout-minutes:" not in read(p)]
 
 
 def secret_patterns(root: Path) -> list[str]:
@@ -276,7 +276,7 @@ def env_documentation(root: Path) -> list[str]:
     """Report environment variables that documentation never names."""
     used = set()
     for path in files(root, {".py"}):
-        used |= set(re.findall(r"(?:getenv|environ\.get|environ\[)\s*\(?\s*['\"]([A-Z][A-Z0-9_]+)['\"]", read(path)))
+        used |= set(re.findall(r"(?:getenv|environ)[^'\"]*['\"]([A-Z][A-Z0-9_]+)", read(path)))
     docs = "\n".join(read(p) for p in markdown_files(root))
     for name in (".env.example", ".env.sample"):
         if (root / name).exists():
@@ -344,7 +344,7 @@ def notebook_hygiene(root: Path) -> list[str]:
         cells = notebook.get("cells", [])
         if any(cell.get("outputs") for cell in cells):
             out.append(f"{rel(root, path)} still contains cell outputs")
-        if any(not ''.join(cell.get("source", [])).strip() for cell in cells):
+        if any(not "".join(cell.get("source", [])).strip() for cell in cells):
             out.append(f"{rel(root, path)} contains an empty cell")
         if not notebook.get("metadata", {}).get("kernelspec"):
             out.append(f"{rel(root, path)} has no kernel metadata")
