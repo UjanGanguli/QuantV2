@@ -13,6 +13,7 @@
 
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -34,6 +35,7 @@ from quant_engine import (
 )
 from views import (
     FACTOR_TOOLTIPS,
+    get_print_friendly_css,
     handle_cross_sectional_mode,
     handle_finance_glossary_mode,
     handle_market_news_mode,
@@ -103,7 +105,7 @@ st.markdown("""
     .metric-label {
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.7rem;
-        color: #6b6b80;
+        color: #a8a8c0;
         text-transform: uppercase;
         letter-spacing: 1.5px;
         margin-bottom: 4px;
@@ -117,9 +119,25 @@ st.markdown("""
     }
 
     .metric-positive { color: #00e88f; }
-    .metric-negative { color: #ff4757; }
-    .metric-neutral { color: #5b7fff; }
-    .metric-highlight { color: #a855f7; }
+    .metric-negative { color: #ff6b78; }
+    .metric-neutral { color: #7c98ff; }
+    .metric-highlight { color: #c084fc; }
+
+    .metric-positive::before { content: "▲ "; font-size: 0.65em; vertical-align: middle; }
+    .metric-negative::before { content: "▼ "; font-size: 0.65em; vertical-align: middle; }
+
+    @media (prefers-color-scheme: light) {
+        .metric-card {
+            background: linear-gradient(145deg, #ffffff, #f3f4f6);
+            border: 1px solid #d1d5db;
+        }
+        .metric-label { color: #374151; }
+        .metric-value { color: #111827; }
+        .metric-positive { color: #047857; }
+        .metric-negative { color: #b91c1c; }
+        .metric-neutral { color: #1d4ed8; }
+        .metric-highlight { color: #6d28d9; }
+    }
 
     .signal-buy {
         background: rgba(0, 232, 143, 0.12);
@@ -575,10 +593,53 @@ def _render_disclaimer() -> None:
 # MAIN APP
 # ══════════════════════════════════════════════════════════════════
 
+_VALID_QUERY_TICKER_RE = re.compile(r"^[A-Z0-9&._^-]{1,24}$")
+
+
+def resolve_query_ticker(raw_ticker: Optional[str]) -> Optional[str]:
+    """Validate and normalize a ticker query parameter, returning None if invalid."""
+    if raw_ticker is None:
+        return None
+    if isinstance(raw_ticker, (list, tuple)):
+        raw_ticker = raw_ticker[0] if raw_ticker else ""
+    cleaned = str(raw_ticker).strip().upper()
+    if not cleaned or not _VALID_QUERY_TICKER_RE.match(cleaned):
+        return None
+    normalized = normalize_nse_ticker(cleaned)
+    if not normalized or not _VALID_QUERY_TICKER_RE.match(normalized):
+        return None
+    return normalized
+
+
+def _init_ticker_from_query_params() -> None:
+    """Initialize ticker widget state from URL query params once on first load."""
+    if st.session_state.get("_query_ticker_initialized"):
+        return
+    st.session_state["_query_ticker_initialized"] = True
+    resolved = resolve_query_ticker(st.query_params.get("ticker"))
+    if not resolved:
+        return
+    if resolved in STOCK_UNIVERSE:
+        st.session_state["w_selected_ticker"] = resolved
+        st.session_state["w_custom_ticker"] = ""
+    else:
+        st.session_state["w_custom_ticker"] = resolved
+
+
+def _sync_ticker_to_query_params(ticker: str) -> None:
+    """Persist the active ticker in URL query params for shareable links."""
+    resolved = resolve_query_ticker(ticker)
+    if not resolved:
+        return
+    if st.query_params.get("ticker") != resolved:
+        st.query_params["ticker"] = resolved
+
+
 def main():
     pending_preset = st.session_state.pop("_pending_preset_v2", None)
     if isinstance(pending_preset, dict):
         sync_preset_to_session_state(pending_preset)
+    _init_ticker_from_query_params()
 
     # ── SIDEBAR ──
     with st.sidebar:
@@ -661,6 +722,7 @@ def main():
             custom_ticker = normalize_nse_ticker(custom_ticker_raw)
             if custom_ticker:
                 selected_ticker = custom_ticker
+            _sync_ticker_to_query_params(selected_ticker)
             benchmark_choice = st.selectbox(
                 "Benchmark",
                 options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
@@ -985,6 +1047,14 @@ def main():
     # ── MAIN AREA ──
     st.markdown('<div class="main-header">Quantitative Strategy Engine v2</div>', unsafe_allow_html=True)
     st.markdown('<div class="sub-header">NSE Equity · Multi-Factor · Regime-Aware · Walk-Forward Validated</div>', unsafe_allow_html=True)
+    print_friendly = st.toggle(
+        "Print-Friendly Summary",
+        value=False,
+        key="w_print_friendly",
+        help="Hide sidebar navigation and controls for a clean, print-ready summary layout.",
+    )
+    if print_friendly:
+        st.markdown(get_print_friendly_css(True), unsafe_allow_html=True)
 
     if mode == "Finance Glossary":
         handle_finance_glossary_mode(selected_category=glossary_topic)
