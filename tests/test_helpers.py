@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from views.helpers import (
-      contrast_ratio,
+    FACTOR_TOOLTIPS,
+  contrast_ratio,
     count_active_holdings,
     get_print_friendly_css,
     render_accessible_image,
@@ -52,6 +53,13 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert "<img" not in html
 
 
+def test_factor_tooltips_provide_concise_definitions():
+    expected_keys = {"momentum", "mean_reversion", "volume", "signal_score"}
+    assert set(FACTOR_TOOLTIPS.keys()) == expected_keys
+    for key, text in FACTOR_TOOLTIPS.items():
+        cleaned = text.strip()
+        assert cleaned, f"Empty tooltip for {key}"
+        assert cleaned.endswith(".")
 def test_get_print_friendly_css_disabled_and_enabled():
     assert get_print_friendly_css(False) == ""
     css = get_print_friendly_css(True)

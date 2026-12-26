@@ -32,7 +32,7 @@ from quant_engine import (
     run_long_short_backtest,
     run_portfolio_backtest,
 )
-from views.helpers import count_active_holdings, render_metric_card
+from views.helpers import FACTOR_TOOLTIPS, count_active_holdings, render_metric_card
 
 
 def handle_cross_sectional_mode(
@@ -292,7 +292,10 @@ def _render_cross_sectional_results(
             column_config={
                 "Rank": st.column_config.NumberColumn(format="%d"),
                 "Price (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
-                "Signal Score": st.column_config.NumberColumn(format="%.3f"),
+                "Signal Score": st.column_config.NumberColumn(
+                    format="%.3f",
+                    help=FACTOR_TOOLTIPS["signal_score"],
+                ),
                 "RSI": st.column_config.NumberColumn(format="%.1f"),
                 "Vol (%)": st.column_config.NumberColumn(format="%.1f%%"),
                 "MA Spread (%)": st.column_config.NumberColumn(format="%+.2f%%"),
