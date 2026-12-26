@@ -47,7 +47,7 @@ from quant_engine import (
     run_backtest,
     run_walk_forward,
 )
-from views.helpers import FACTOR_TOOLTIPS, render_metric_card
+from views.helpers import FACTOR_TOOLTIPS, render_metric_card, short_window_warning
 from views.news import render_news_cards
 
 
