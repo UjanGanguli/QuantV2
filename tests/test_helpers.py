@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from views.helpers import render_accessible_image, render_metric_card
+from views.helpers import contrast_ratio, count_active_holdings, render_accessible_image, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -81,3 +81,36 @@ def test_repo_images_have_alt_text():
             assert alt_val or is_decorative, f"Empty alt without aria-hidden in {path}: {match.group(0)}"
         for match in md_img_re.finditer(text):
             assert match.group(1).strip(), f"Missing markdown image alt text in {path}: {match.group(0)}"
+            
+            
+@pytest.mark.parametrize(
+    "fg,bg",
+    [
+        # Dark theme metric card colors against #1a1a28
+        ("#a8a8c0", "#1a1a28"),
+        ("#e8e8ef", "#1a1a28"),
+        ("#00e88f", "#1a1a28"),
+        ("#ff6b78", "#1a1a28"),
+        ("#7c98ff", "#1a1a28"),
+        ("#c084fc", "#1a1a28"),
+        # Light theme metric card colors against #f3f4f6
+        ("#374151", "#f3f4f6"),
+        ("#111827", "#f3f4f6"),
+        ("#047857", "#f3f4f6"),
+        ("#b91c1c", "#f3f4f6"),
+        ("#1d4ed8", "#f3f4f6"),
+        ("#6d28d9", "#f3f4f6"),
+    ],
+)
+
+
+def test_metric_card_colors_meet_wcag_aa_contrast(fg, bg):
+    assert contrast_ratio(fg, bg) >= 4.5
+
+
+def test_count_active_holdings_excludes_zero_and_handles_empty():
+    assert count_active_holdings(None) == 0
+    assert count_active_holdings({}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.0, "TCS.NS": 0}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.6, "TCS.NS": 0.4, "INFY.NS": 0.0}) == 2
+    assert count_active_holdings({"RELIANCE.NS": 1.0}) == 1
