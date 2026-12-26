@@ -7,6 +7,7 @@
 import pytest
 
 from views.helpers import get_print_friendly_css, render_metric_card
+from views.helpers import count_active_holdings, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
@@ -49,3 +50,11 @@ def test_get_print_friendly_css_disabled_and_enabled():
     assert "stSidebar" in css
     assert "@media print" in css
     assert "overflow: visible" in css
+
+    
+    def test_count_active_holdings_excludes_zero_and_handles_empty():
+    assert count_active_holdings(None) == 0
+    assert count_active_holdings({}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.0, "TCS.NS": 0}) == 0
+    assert count_active_holdings({"RELIANCE.NS": 0.6, "TCS.NS": 0.4, "INFY.NS": 0.0}) == 2
+    assert count_active_holdings({"RELIANCE.NS": 1.0}) == 1
