@@ -32,7 +32,7 @@ from quant_engine import (
     run_long_short_backtest,
     run_portfolio_backtest,
 )
-from views.helpers import FACTOR_TOOLTIPS, count_active_holdings, render_metric_card
+from views.helpers import FACTOR_TOOLTIPS, count_active_holdings, render_metric_card, short_window_warning
 
 
 def handle_cross_sectional_mode(
@@ -240,6 +240,12 @@ def _render_cross_sectional_results(
             f"Window: {window_lbl} | MA {ctx.get('ma_fast')}/{ctx.get('ma_slow')} | "
             f"Cost: {ctx.get('cost_bps')} bps"
         )
+        trading_dates = {
+            ts for df in res.get("universe_data", {}).values() if not df.empty for ts in df.index
+        }
+        window_warn = short_window_warning(len(trading_dates))
+        if window_warn:
+            st.warning(window_warn)
         if current_params is not None:
             stale = any([
                 list(current_params.get("cs_universe_tickers", [])) != ctx.get("cs_universe_tickers"),

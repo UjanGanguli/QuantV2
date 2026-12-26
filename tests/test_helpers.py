@@ -11,11 +11,13 @@ import pytest
 
 from views.helpers import (
     FACTOR_TOOLTIPS,
+MIN_TRADING_DAYS_WARNING,
   contrast_ratio,
     count_active_holdings,
     get_print_friendly_css,
     render_accessible_image,
     render_metric_card,
+short_window_warning,
 )
 
 
@@ -53,6 +55,28 @@ def test_render_metric_card_escapes_html(label, value, css_class, expected):
     assert "<img" not in html
 
 
+def test_short_window_warning_just_below_threshold():
+    warning = short_window_warning(MIN_TRADING_DAYS_WARNING - 1)
+    assert warning is not None
+    assert str(MIN_TRADING_DAYS_WARNING - 1) in warning
+    assert str(MIN_TRADING_DAYS_WARNING) in warning
+
+
+def test_short_window_warning_at_threshold():
+    assert short_window_warning(MIN_TRADING_DAYS_WARNING) is None
+
+
+@pytest.mark.parametrize("trading_days", [0, 1, 10, MIN_TRADING_DAYS_WARNING - 1])
+def test_short_window_warning_flags_short_windows_with_day_count(trading_days):
+    warning = short_window_warning(trading_days)
+    assert warning is not None
+    assert str(trading_days) in warning
+    assert str(MIN_TRADING_DAYS_WARNING) in warning
+
+
+@pytest.mark.parametrize("trading_days", [MIN_TRADING_DAYS_WARNING, 21, 60, 252])
+def test_short_window_warning_returns_none_for_normal_windows(trading_days):
+    assert short_window_warning(trading_days) is None
 def test_factor_tooltips_provide_concise_definitions():
     expected_keys = {"momentum", "mean_reversion", "volume", "signal_score"}
     assert set(FACTOR_TOOLTIPS.keys()) == expected_keys
