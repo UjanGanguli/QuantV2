@@ -32,7 +32,7 @@ from quant_engine import (
     run_long_short_backtest,
     run_portfolio_backtest,
 )
-from views.helpers import count_active_holdings, render_metric_card
+from views.helpers import FACTOR_TOOLTIPS, count_active_holdings, render_metric_card
 
 
 def handle_cross_sectional_mode(
