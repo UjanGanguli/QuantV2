@@ -81,8 +81,8 @@ def test_repo_images_have_alt_text():
             assert alt_val or is_decorative, f"Empty alt without aria-hidden in {path}: {match.group(0)}"
         for match in md_img_re.finditer(text):
             assert match.group(1).strip(), f"Missing markdown image alt text in {path}: {match.group(0)}"
-        
-        
+
+
 @pytest.mark.parametrize(
     "fg,bg",
     [
