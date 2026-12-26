@@ -36,9 +36,9 @@ def render_accessible_image(
     if not cleaned_alt:
         raise ValueError("Informative images must provide non-empty alt text.")
     return f'<img src="{safe_src}" alt="{escape(cleaned_alt, quote=True)}"{width_attr}>'
-  
-  
-def _relative_luminance(hex_color: str) -> float:
+
+
+  def _relative_luminance(hex_color: str) -> float:
     """Compute WCAG 2.1 relative luminance for a 6-digit hex color."""
     cleaned = hex_color.lstrip("#")
     channels = [int(cleaned[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
