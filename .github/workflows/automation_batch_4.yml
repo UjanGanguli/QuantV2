@@ -1,0 +1,74 @@
+name: Automation batch 4
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automation-batch-4-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Automation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the test runner
+        run: python -m pip install "pytest==8.3.4"
+      - name: Test every automation
+        run: python -m pytest tests/test_automation4.py -q
+
+  checks:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - todo_inventory
+          - large_files
+          - binary_inventory
+          - python_syntax
+          - unused_imports
+          - docstring_coverage
+          - test_pairing
+          - requirements_pins
+          - dependency_overlap
+          - markdown_headings
+          - markdown_alt_text
+          - markdown_internal_links
+          - workflow_permissions
+          - workflow_action_pins
+          - workflow_timeouts
+          - secret_patterns
+          - env_documentation
+          - csv_shape
+          - json_validity
+          - notebook_hygiene
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the check and publish its report
+        run: |
+          python scripts/automation4.py "${{ matrix.check }}" --output report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: automation4-${{ matrix.check }}
+          path: report.md
+          retention-days: 14
