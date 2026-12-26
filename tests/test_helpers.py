@@ -6,8 +6,7 @@
 
 import pytest
 
-from views.helpers import contrast_ratio, render_metric_card
-from views.helpers import count_active_holdings
+from views.helpers import contrast_ratio, count_active_holdings, render_metric_card
 
 
 def test_render_metric_card_shows_label_and_value():
