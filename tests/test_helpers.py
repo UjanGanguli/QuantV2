@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from views.helpers import (
-      contrast_ratio,
+    FACTOR_TOOLTIPS,
+  contrast_ratio,
     count_active_holdings,
     get_print_friendly_css,
     render_accessible_image,
