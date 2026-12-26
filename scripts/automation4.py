@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 """Repository hygiene automations for QuantV2 batch four.
 
 Each check reads the working tree only. Checks return short findings and
