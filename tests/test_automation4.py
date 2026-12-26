@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
 """Tests for the batch four repository automations."""
 
 import importlib.util
