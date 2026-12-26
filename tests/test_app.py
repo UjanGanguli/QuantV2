@@ -578,3 +578,58 @@ def test_open_source_governance_and_attribution_files():
         assert "SPDX-FileCopyrightText: 2026 Ujan Ganguli" in header, f"Missing SPDX copyright in {py_path}"
         assert "SPDX-License-Identifier: MIT" in header, f"Missing SPDX license id in {py_path}"
 
+
+def test_print_friendly_summary_toggle():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=20)
+    assert not at.exception
+    toggle = at.toggle(key="w_print_friendly")
+    assert toggle.label == "Print-Friendly Summary"
+    assert toggle.value is False
+
+    toggle.set_value(True).run(timeout=20)
+    assert not at.exception
+    assert any("stSidebar" in m.value and "@media print" in m.value for m in at.markdown)
+
+    at.toggle(key="w_print_friendly").set_value(False).run(timeout=20)
+    assert not at.exception
+    assert not any("stSidebar" in m.value and "@media print" in m.value for m in at.markdown)
+
+
+def test_resolve_query_ticker_validation():
+    assert app.resolve_query_ticker(None) is None
+    assert app.resolve_query_ticker("") is None
+    assert app.resolve_query_ticker("   ") is None
+    assert app.resolve_query_ticker("<script>alert(1)</script>") is None
+    assert app.resolve_query_ticker("BAD TICKER!") is None
+    assert app.resolve_query_ticker("infy") == "INFY.NS"
+    assert app.resolve_query_ticker("TCS.NS") == "TCS.NS"
+    assert app.resolve_query_ticker(["HDFCBANK"]) == "HDFCBANK.NS"
+
+
+def test_query_param_ticker_roundtrip_and_invalid_fallback():
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+
+    # Opening a shared link selects the ticker from the address
+    at = AppTest.from_file(str(app_path))
+    at.query_params["ticker"] = "TCS"
+    at.run(timeout=20)
+    assert not at.exception
+    assert at.sidebar.selectbox(key="w_selected_ticker").value == "TCS.NS"
+    assert at.query_params["ticker"] == "TCS.NS"
+
+    # Changing ticker updates the address
+    at.sidebar.selectbox(key="w_selected_ticker").set_value("INFY.NS").run(timeout=20)
+    assert not at.exception
+    assert at.query_params["ticker"] == "INFY.NS"
+
+    # Invalid values fall back cleanly to the default without breaking the page
+    at_bad = AppTest.from_file(str(app_path))
+    at_bad.query_params["ticker"] = "INVALID!!!"
+    at_bad.run(timeout=20)
+    assert not at_bad.exception
+    default_ticker = list(app.STOCK_UNIVERSE.keys())[0]
+    assert at_bad.sidebar.selectbox(key="w_selected_ticker").value == default_ticker
+
+

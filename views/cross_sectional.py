@@ -32,7 +32,7 @@ from quant_engine import (
     run_long_short_backtest,
     run_portfolio_backtest,
 )
-from views.helpers import render_metric_card, short_window_warning
+from views.helpers import FACTOR_TOOLTIPS, count_active_holdings, render_metric_card
 
 
 def handle_cross_sectional_mode(
@@ -298,7 +298,10 @@ def _render_cross_sectional_results(
             column_config={
                 "Rank": st.column_config.NumberColumn(format="%d"),
                 "Price (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
-                "Signal Score": st.column_config.NumberColumn(format="%.3f"),
+                "Signal Score": st.column_config.NumberColumn(
+                    format="%.3f",
+                    help=FACTOR_TOOLTIPS["signal_score"],
+                ),
                 "RSI": st.column_config.NumberColumn(format="%.1f"),
                 "Vol (%)": st.column_config.NumberColumn(format="%.1f%%"),
                 "MA Spread (%)": st.column_config.NumberColumn(format="%+.2f%%"),
@@ -313,9 +316,15 @@ def _render_cross_sectional_results(
             mime="text/csv",
         )
 
-        st.markdown('<div class="section-title">Portfolio Allocation</div>', unsafe_allow_html=True)
+        holdings_count = count_active_holdings(weights)
+        holding_word = "holding" if holdings_count == 1 else "holdings"
+        st.markdown(
+            f'<div class="section-title">Portfolio Allocation ({holdings_count} {holding_word})</div>',
+            unsafe_allow_html=True,
+        )
 
-        if weights:
+        active_weights = {t: w for t, w in (weights or {}).items() if w and w > 0}
+        if active_weights:
             weight_df = pd.DataFrame([
                 {
                     "Stock": STOCK_UNIVERSE.get(t, t),
@@ -324,7 +333,7 @@ def _render_cross_sectional_results(
                     "Weight (%)": round(w * 100, 1),
                     "Allocation (₹)": round(w * alloc_capital, 0),
                 }
-                for t, w in weights.items()
+                for t, w in active_weights.items()
             ]).sort_values("Weight (%)", ascending=False)
 
             wcol1, wcol2 = st.columns([1, 1])
@@ -378,9 +387,9 @@ def _render_cross_sectional_results(
                 )
                 st.plotly_chart(fig, use_container_width=True)
 
-            if len(weights) >= 2 and res.get("universe_data"):
+            if len(active_weights) >= 2 and res.get("universe_data"):
                 st.plotly_chart(
-                    plot_holdings_correlation(res["universe_data"], list(weights.keys())),
+                    plot_holdings_correlation(res["universe_data"], list(active_weights.keys())),
                     use_container_width=True,
                 )
         else:
@@ -408,7 +417,10 @@ def _render_cross_sectional_results(
                         benchmark_returns=nifty_bench.pct_change().dropna(),
                         risk_free_rate=risk_free_rate,
                     )
-            st.markdown('<div class="section-title">Historical Weighted Portfolio Backtest</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="section-title">Historical Weighted Portfolio Backtest ({holdings_count} {holding_word})</div>',
+                unsafe_allow_html=True,
+            )
             p_ret = pm.get("Total Return (%)", 0)
             p_sh = pm.get("Sharpe Ratio", 0)
             p1, p2, p3, p4 = st.columns(4)

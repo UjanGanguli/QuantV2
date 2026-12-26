@@ -47,7 +47,7 @@ from quant_engine import (
     run_backtest,
     run_walk_forward,
 )
-from views.helpers import render_metric_card, short_window_warning
+from views.helpers import FACTOR_TOOLTIPS, render_metric_card
 from views.news import render_news_cards
 
 
@@ -522,12 +522,28 @@ def _render_single_stock_results(
 
         fcol1, fcol2, fcol3 = st.columns(3)
         with fcol1:
-            st.metric("Days Momentum Active", int(signal_df["score_momentum"].gt(0).sum()))
+            st.metric(
+                "Days Momentum Active",
+                int(signal_df["score_momentum"].gt(0).sum()),
+                help=FACTOR_TOOLTIPS["momentum"],
+            )
         with fcol2:
-            st.metric("Days Mean Rev. Active", int(signal_df["score_mean_rev"].gt(0).sum()))
+            st.metric(
+                "Days Mean Rev. Active",
+                int(signal_df["score_mean_rev"].gt(0).sum()),
+                help=FACTOR_TOOLTIPS["mean_reversion"],
+            )
         with fcol3:
-            st.metric("Days Volume Active", int(signal_df["score_volume"].gt(0).sum()))
-        st.metric("Total BUY Signals Generated", int(signal_df["signal"].sum()))
+            st.metric(
+                "Days Volume Active",
+                int(signal_df["score_volume"].gt(0).sum()),
+                help=FACTOR_TOOLTIPS["volume"],
+            )
+        st.metric(
+            "Total BUY Signals Generated",
+            int(signal_df["signal"].sum()),
+            help=FACTOR_TOOLTIPS["signal_score"],
+        )
 
     with tabs[5]:
         factor_corr = res.get("factor_corr")
