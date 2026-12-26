@@ -12,6 +12,7 @@ from quant_engine import (
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
     BacktestConfig,
+    _score_wf_equity,
     apply_sector_cap,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
@@ -286,6 +287,33 @@ def test_compute_metrics_and_drawdowns_edge_cases():
     assert metrics["Sortino Ratio"] == 0.0
     assert metrics["Calmar Ratio"] == 0.0
     assert metrics["Total Return (%)"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [[0.0] * 5, [-5_000.0] * 5, [0.0, 50_000.0, 60_000.0, 55_000.0, 58_000.0], [1e-9] * 5],
+    ids=["zero", "below_zero", "zero_then_recovery", "near_zero"],
+)
+def test_metrics_on_total_loss_are_finite(tail):
+    equity = pd.Series(list(np.linspace(100_000.0, 20_000.0, 300)) + tail)
+    metrics = compute_metrics(equity)
+
+    assert all(np.isfinite(value) for value in metrics.values()), metrics
+    assert metrics["Max Drawdown (%)"] == -100.0
+    assert -100.0 <= metrics["CAGR (%)"] < 0.0
+    assert metrics["Calmar Ratio"] == pytest.approx(metrics["CAGR (%)"] / 100.0, abs=0.01)
+
+
+def test_metrics_need_positive_starting_equity():
+    assert compute_metrics(pd.Series([0.0, 100.0, 110.0, 120.0])) == {}
+
+
+@pytest.mark.parametrize("objective", ["sharpe", "calmar", "total_return"])
+def test_walk_forward_scores_depleted_equity_as_worst(objective):
+    falling = list(np.linspace(100_000.0, 20_000.0, 300))
+    assert _score_wf_equity(pd.Series(falling + [0.0, 50_000.0]), objective) == -999.0
+    assert _score_wf_equity(pd.Series(falling + [-5_000.0]), objective) == -999.0
+    assert _score_wf_equity(pd.Series(falling), objective) > -999.0
 
 
 def test_run_walk_forward_zero_trade_fallback():
