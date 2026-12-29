@@ -8,6 +8,9 @@ import unicodedata
 from collections.abc import Mapping
 from html import escape
 
+from external_urls import safe_external_url
+
+
 # Minimum trading days (~1 trading month) required for stable risk/return ratios.
 MIN_TRADING_DAYS_WARNING = 20
 

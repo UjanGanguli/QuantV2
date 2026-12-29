@@ -16,7 +16,7 @@ from data_layer import (
     fetch_ticker_news,
 )
 from quant_engine import STOCK_UNIVERSE, normalize_nse_ticker
-from views.helpers import render_metric_card, safe_filename
+from views.helpers import render_metric_card, safe_filename, safe_external_url
 
 _POSITIVE_TERMS = {
     "rally", "rallies", "surge", "surges", "gain", "gains", "beat", "beats",
@@ -76,9 +76,14 @@ def render_news_cards(
                 if summary:
                     st.write(summary)
             with link_col:
-                url = item.get("link", "")
+                # Provider-supplied links are only rendered when they pass
+                # validation; anything else falls back to plain text so an
+                # unsafe scheme can never become a clickable anchor.
+                url = safe_external_url(item.get("link", ""))
                 if url:
                     st.link_button("Read", url, use_container_width=True)
+                elif item.get("link"):
+                    st.caption("Link unavailable")
 
     export_rows = [
         {
@@ -88,7 +93,7 @@ def render_news_cards(
             "publisher": a.get("publisher", ""),
             "published_at": a.get("published_at", ""),
             "source_ticker": a.get("source_ticker", ""),
-            "link": a.get("link", ""),
+            "link": safe_external_url(a.get("link", "")),
             "summary": a.get("summary", ""),
         }
         for a in articles
