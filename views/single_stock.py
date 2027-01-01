@@ -61,6 +61,7 @@ from views.helpers import (
     short_window_warning,
 )
 from views.news import render_news_cards
+from workload_limits import WorkloadLimitError, validate_date_range, validate_series_rows
 
 
 def build_copy_summary_script(summary_text: str) -> str:
@@ -188,6 +189,11 @@ def handle_single_stock_mode(
         if start_date_str and end_date_str and start_date_str >= end_date_str:
             st.error("Custom Start Date must be earlier than End Date.")
             return False
+        try:
+            validate_date_range(start_date_str, end_date_str)
+        except WorkloadLimitError as exc:
+            st.error(str(exc))
+            return False
         if int(ma_fast) >= int(ma_slow):
             st.error("Fast MA must be strictly smaller than Slow MA.")
             return False
@@ -228,6 +234,14 @@ def handle_single_stock_mode(
             return False
 
         validation_error = validate_ohlcv_bars(raw_df, selected_ticker)
+        if validation_error is not None:
+            st.warning(validation_error)
+            return False
+        try:
+            validate_series_rows(raw_df, ticker=selected_ticker)
+        except WorkloadLimitError as exc:
+            st.error(str(exc))
+            return False
         if validation_error:
             st.warning(validation_error)
             return False

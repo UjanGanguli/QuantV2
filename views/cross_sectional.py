@@ -52,6 +52,12 @@ from views.helpers import (
     safe_filename,
     short_window_warning,
 )
+from workload_limits import (
+    WorkloadLimitError,
+    validate_date_range,
+    validate_series_rows,
+    validate_ticker_count,
+)
 
 
 def get_universe_sector_options(rank_df: pd.DataFrame) -> list[str]:
@@ -127,19 +133,29 @@ def handle_cross_sectional_mode(
         if not cs_universe_tickers:
             st.error("Please select or enter at least one ticker for Cross-Sectional mode.")
             return False
+        try:
+            validate_ticker_count(cs_universe_tickers, context="Cross-Sectional universe")
+            validate_date_range(start_date_str, end_date_str)
+        except WorkloadLimitError as exc:
+            st.error(str(exc))
+            return False
 
         with st.spinner("Fetching data for entire universe..."):
-            if fetch_multi is _default_fetch_multi:
-                universe_data, validation_issues = fetch_multi_with_issues(
-                    cs_universe_tickers, period,
-                    start_date=start_date_str, end_date=end_date_str,
-                )
-            else:
-                universe_data = fetch_multi(
-                    cs_universe_tickers, period,
-                    start_date=start_date_str, end_date=end_date_str,
-                )
-                validation_issues = {}
+            try:
+                if fetch_multi is _default_fetch_multi:
+                    universe_data, validation_issues = fetch_multi_with_issues(
+                        cs_universe_tickers, period,
+                        start_date=start_date_str, end_date=end_date_str,
+                    )
+                else:
+                    universe_data = fetch_multi(
+                        cs_universe_tickers, period,
+                        start_date=start_date_str, end_date=end_date_str,
+                    )
+                    validation_issues = {}
+            except WorkloadLimitError as exc:
+                st.error(str(exc))
+                return False
 
         valid_universe: dict[str, pd.DataFrame] = {}
         for ticker, frame in universe_data.items():
@@ -147,6 +163,11 @@ def handle_cross_sectional_mode(
             if err is not None:
                 validation_issues[ticker] = err
                 continue
+            try:
+                validate_series_rows(frame, ticker=ticker)
+            except WorkloadLimitError as exc:
+                st.error(str(exc))
+                return False
             valid_universe[ticker] = frame
         universe_data = valid_universe
 

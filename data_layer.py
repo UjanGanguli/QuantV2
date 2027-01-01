@@ -13,6 +13,12 @@ import streamlit as st
 import yfinance as yf
 
 from url_safety import safe_external_url
+from workload_limits import (
+    WorkloadLimitError,
+    validate_date_range,
+    validate_series_rows,
+    validate_ticker_count,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +211,12 @@ def fetch_data(
     end_date: Optional[str] = None,
 ) -> pd.DataFrame:
     """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
+    try:
+        validate_date_range(start_date, end_date)
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected fetch_data for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
+
     dl_kwargs = dict(interval="1d", auto_adjust=auto_adjust, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
@@ -215,6 +227,11 @@ def fetch_data(
     df = yf.download(ticker, **dl_kwargs)
     if df.empty:
         return pd.DataFrame()
+    try:
+        validate_series_rows(df, ticker=_sanitize_ticker(ticker))
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected series for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     if df.columns.duplicated().any():
@@ -247,6 +264,9 @@ def _fetch_multi_bundle(
     failed_validation: set[str] = set()
     if not tickers:
         return data, issues
+
+    validate_ticker_count(tickers, context="multi-ticker fetch")
+    validate_date_range(start_date, end_date)
 
     dl_kwargs = dict(interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
     if start_date and end_date:

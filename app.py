@@ -43,6 +43,7 @@ from views import (
     safe_filename,
 )
 from views.glossary import GLOSSARY_CATEGORIES
+from workload_limits import WorkloadLimitError, validate_preset_workload
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -366,6 +367,11 @@ def _on_universe_preset_change():
 def sync_preset_to_session_state(preset: dict) -> None:
     """Sync validated preset fields into Streamlit sidebar widget state before rendering."""
     if not isinstance(preset, dict):
+        return
+    try:
+        validate_preset_workload(preset)
+    except WorkloadLimitError as exc:
+        st.session_state["_preset_error_v2"] = str(exc)
         return
 
     if preset.get("mode") in ("Single Stock", "Cross-Sectional", "Market News", "Finance Glossary"):
