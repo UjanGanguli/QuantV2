@@ -27,6 +27,7 @@ from data_layer import (
     fetch_multi,
     fetch_ticker_news,
 )
+from log_safety import get_safe_logger, safe_log_value
 from quant_engine import (
     STOCK_SECTORS,
     STOCK_UNIVERSE,
@@ -43,6 +44,8 @@ from views import (
     safe_filename,
 )
 from views.glossary import GLOSSARY_CATEGORIES
+
+logger = get_safe_logger(__name__)
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -1042,6 +1045,11 @@ def main():
                             st.session_state["_preset_notice_v2"] = "Preset JSON loaded and synced to sidebar controls."
                             st.rerun()
                         except Exception as exc:
+                            logger.warning(
+                                "Invalid preset JSON upload (%s): %s",
+                                safe_log_value(uploaded_preset.name),
+                                safe_log_value(exc),
+                            )
                             st.error(f"Invalid preset JSON: {exc}")
                 elif st.session_state.get("_preset_notice_v2"):
                     st.caption(st.session_state["_preset_notice_v2"])

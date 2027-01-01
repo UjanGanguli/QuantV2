@@ -3,7 +3,6 @@
 
 """Market data fetching and caching utilities powered by Yahoo Finance."""
 
-import logging
 import math
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -12,15 +11,11 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
+from log_safety import get_safe_logger
+from log_safety import safe_log_value as _safe_log_value
 from url_safety import safe_external_url
 
-logger = logging.getLogger(__name__)
-
-
-def _safe_log_value(value: object) -> str:
-    """Return a single line log safe representation without control characters."""
-    text = str(value).replace("\r", "?").replace("\n", "?")
-    return "".join(ch if ch.isprintable() else "?" for ch in text)
+logger = get_safe_logger(__name__)
 
 REQUIRED_OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
 

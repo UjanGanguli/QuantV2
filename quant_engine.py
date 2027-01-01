@@ -10,7 +10,6 @@ execution cost modeling, event-driven and cross-sectional backtesting,
 walk-forward validation, and statistical significance testing.
 """
 
-import logging
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional
 
@@ -19,7 +18,9 @@ import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
 
-logger = logging.getLogger(__name__)
+from log_safety import get_safe_logger, safe_log_value
+
+logger = get_safe_logger(__name__)
 
 
 # ------------------------------------------------------------------
@@ -1031,7 +1032,11 @@ def preprocess_universe(
             )
             processed[ticker] = sig_df
         except Exception as exc:
-            logger.warning("Skipping %s during universe preprocessing: %s", ticker, exc)
+            logger.warning(
+                "Skipping %s during universe preprocessing: %s",
+                safe_log_value(ticker),
+                safe_log_value(exc),
+            )
             continue
     return processed
 
@@ -1087,7 +1092,11 @@ def rank_universe_cross_sectional(
                 "return_20d": round(float(raw_df["Close"].pct_change(20).iloc[-1]) * 100, 2),
             })
         except Exception as exc:
-            logger.warning("Skipping %s during cross-sectional ranking: %s", ticker, exc)
+            logger.warning(
+                "Skipping %s during cross-sectional ranking: %s",
+                safe_log_value(ticker),
+                safe_log_value(exc),
+            )
             continue
 
     if not rankings:
