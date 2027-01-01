@@ -62,6 +62,62 @@ from views.helpers import (
 )
 from views.news import render_news_cards
 
+TRADES_EXPORT_COLUMNS = (
+    "date",
+    "type",
+    "price",
+    "shares",
+    "cost",
+    "pnl_pct",
+    "hold_days",
+    "regime",
+    "reason",
+)
+
+TRADES_CSV_HELP = (
+    "Export trade log CSV with stable columns: "
+    + ", ".join(TRADES_EXPORT_COLUMNS)
+    + "."
+)
+
+
+def prepare_trades_export_df(trades: list[dict] | pd.DataFrame) -> pd.DataFrame:
+    """Return a trade-log DataFrame with formatted dates and stable column ordering."""
+    if isinstance(trades, pd.DataFrame):
+        if trades.empty:
+            return pd.DataFrame(columns=list(TRADES_EXPORT_COLUMNS))
+        df = trades.copy()
+    else:
+        if not trades:
+            return pd.DataFrame(columns=list(TRADES_EXPORT_COLUMNS))
+        df = pd.DataFrame(trades)
+
+    if "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+
+    extra_cols = [c for c in df.columns if c not in TRADES_EXPORT_COLUMNS]
+    return df.reindex(columns=[*TRADES_EXPORT_COLUMNS, *extra_cols])
+
+
+def build_trades_export_filename(
+    ticker: str,
+    strategy: str = "single_stock",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    period: str | None = None,
+) -> str:
+    """Build a sanitized CSV filename containing ticker, strategy, and date range."""
+    clean_ticker = str(ticker or "").removesuffix(".NS").strip() or "ticker"
+    clean_strategy = str(strategy or "single_stock").strip() or "single_stock"
+    if start_date and end_date:
+        date_range = f"{start_date}_to_{end_date}"
+    else:
+        date_range = str(period or "5y").strip() or "5y"
+    return safe_filename(
+        f"{clean_ticker}_{clean_strategy}_{date_range}_trades.csv",
+        default="trades.csv",
+    )
+
 
 def build_copy_summary_script(summary_text: str) -> str:
     """Build a clipboard script with the summary safely escaped for HTML."""
@@ -845,8 +901,7 @@ def _render_single_stock_results(
 
     with tabs[9]:
         if bt["trades"]:
-            trade_df = pd.DataFrame(bt["trades"])
-            trade_df["date"] = pd.to_datetime(trade_df["date"]).dt.strftime("%Y-%m-%d")
+            trade_df = prepare_trades_export_df(bt["trades"])
 
             sells = [t for t in bt["trades"] if t["type"] == "SELL"]
             if sells:
@@ -918,15 +973,25 @@ def _render_single_stock_results(
                 },
             )
             dl1, dl2, _ = st.columns([1, 1, 2])
+            strategy_tag = (
+                f"ma_{ctx['ma_fast']}_{ctx['ma_slow']}"
+                if ctx.get("ma_fast") and ctx.get("ma_slow")
+                else "single_stock"
+            )
+            trades_csv_filename = build_trades_export_filename(
+                ticker,
+                strategy=strategy_tag,
+                start_date=ctx.get("start_date"),
+                end_date=ctx.get("end_date"),
+                period=ctx.get("period"),
+            )
             with dl1:
                 st.download_button(
                     "Download Trade Log CSV",
                     data=dataframe_to_safe_csv_bytes(trade_df, index=False),
-                    file_name=safe_filename(
-                        f"{ticker.replace('.NS', '')}_trades.csv",
-                        default="trades.csv",
-                    ),
+                    file_name=safe_filename(trades_csv_filename, default="trades.csv"),
                     mime="text/csv",
+                    help=TRADES_CSV_HELP,
                 )
             with dl2:
                 st.download_button(
