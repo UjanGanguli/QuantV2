@@ -19,6 +19,15 @@ import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
 
+from trading_calendar import (
+    NSE_CALENDAR,
+    ExchangeCalendar,
+    audit_price_dates,
+    count_trading_sessions,
+    resolve_rebalance_date,
+    sessions_per_year_for_range,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -461,6 +470,7 @@ class BacktestConfig:
     min_hold_days: int = 0
     integer_shares: bool = False
     check_intraday_stops: bool = True
+    calendar: Optional[ExchangeCalendar] = None
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
@@ -600,7 +610,12 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         total_costs += cost
 
         pnl_pct = (fill_price / entry_price - 1.0) * 100.0 if entry_price > 0 else 0.0
-        hold_days = (dates[bar_idx] - entry_date).days if entry_date else 0
+        if entry_date is not None and config.calendar is not None:
+            hold_days, _ = count_trading_sessions(
+                entry_date, dates[bar_idx], available_dates=dates, calendar=config.calendar
+            )
+        else:
+            hold_days = (bar_idx - entry_bar_idx) if entry_bar_idx >= 0 else 0
 
         trades.append({
             "date": dates[bar_idx],
@@ -717,6 +732,16 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     daily_turnover = position_series.diff().abs()
     avg_turnover = float(daily_turnover.mean() / config.initial_capital) if config.initial_capital > 0 else 0.0
 
+    cal = config.calendar
+    calendar_warnings: List[str] = []
+    calendar_fallback = False
+    sessions_per_year = 252.0
+    if cal is not None:
+        audit = audit_price_dates(dates, cal)
+        calendar_warnings = list(audit.warnings)
+        calendar_fallback = audit.used_fallback
+        sessions_per_year, _ = sessions_per_year_for_range(equity_series.index, cal)
+
     return {
         "equity": equity_series,
         "trades": trades,
@@ -724,6 +749,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         "final_capital": equity_curve[-1] if equity_curve else config.initial_capital,
         "total_costs": total_costs,
         "avg_daily_turnover": avg_turnover,
+        "calendar_warnings": calendar_warnings,
+        "calendar_fallback": calendar_fallback,
+        "sessions_per_year": sessions_per_year,
     }
 
 
@@ -1278,6 +1306,8 @@ def compute_metrics(
     initial_capital: float = 100000.0,
     benchmark_returns: Optional[pd.Series] = None,
     risk_free_rate: float = 0.0,
+    trading_days_per_year: Optional[float] = None,
+    calendar: Optional[ExchangeCalendar] = None,
 ) -> dict:
     """Compute return, risk, drawdown, and benchmark-relative analytics.
 
@@ -1292,18 +1322,25 @@ def compute_metrics(
     if len(returns) < 2:
         return {}
 
-    daily_rf = risk_free_rate / 252.0
+    if trading_days_per_year is not None and trading_days_per_year > 0:
+        ann_days = float(trading_days_per_year)
+    elif calendar is not None:
+        ann_days, _ = sessions_per_year_for_range(equity.index, calendar)
+    else:
+        ann_days = 252.0
+
+    daily_rf = risk_free_rate / ann_days
     excess_returns = returns - daily_rf
 
     total_ret = equity.iloc[-1] / equity.iloc[0] - 1.0
-    n_years = len(returns) / 252.0
+    n_years = len(returns) / ann_days
     cagr = (1.0 + total_ret) ** (1.0 / max(n_years, 0.01)) - 1.0
 
-    sharpe = np.sqrt(252) * excess_returns.mean() / returns.std() if returns.std() > 0 else 0.0
+    sharpe = np.sqrt(ann_days) * excess_returns.mean() / returns.std() if returns.std() > 0 else 0.0
 
     downside = excess_returns[excess_returns < 0]
     sortino_denom = downside.std() if len(downside) > 0 else returns.std()
-    sortino = np.sqrt(252) * excess_returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
+    sortino = np.sqrt(ann_days) * excess_returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
 
     drawdown = equity / equity.cummax() - 1.0
     max_dd = drawdown.min()
@@ -1338,7 +1375,7 @@ def compute_metrics(
     tail_losses = returns[returns <= var_95]
     cvar_95 = float(tail_losses.mean()) if len(tail_losses) > 0 else var_95
 
-    ann_vol = returns.std() * np.sqrt(252)
+    ann_vol = returns.std() * np.sqrt(ann_days)
 
     metrics = {
         "Total Return (%)": round(float(total_ret * 100), 2),
@@ -1366,11 +1403,11 @@ def compute_metrics(
             alpha = (
                 (aligned["strategy"].mean() - daily_rf)
                 - beta * (aligned["benchmark"].mean() - daily_rf)
-            ) * 252
+            ) * ann_days
 
             active_returns = aligned["strategy"] - aligned["benchmark"]
-            tracking_error = active_returns.std() * np.sqrt(252)
-            info_ratio = (active_returns.mean() * 252) / tracking_error if tracking_error > 0 else 0.0
+            tracking_error = active_returns.std() * np.sqrt(ann_days)
+            info_ratio = (active_returns.mean() * ann_days) / tracking_error if tracking_error > 0 else 0.0
 
             metrics["Beta"] = round(float(beta), 2)
             metrics["Alpha (ann.)"] = round(float(alpha * 100), 2)
@@ -1811,6 +1848,8 @@ def run_portfolio_backtest(
     rank_buffer: int = 0,
     execution_timing: str = "close",
     include_nse_charges: bool = False,
+    calendar: Optional[ExchangeCalendar] = None,
+    scheduled_rebalance_dates: Optional[List[object]] = None,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1842,10 +1881,48 @@ def run_portfolio_backtest(
     port_dates = []
     prev_weights: Dict[str, float] = {}
     rebalance_log = []
+    rebalance_shifts = []
     exposures = []
     regime_multipliers = {"bull": 1.0, "neutral": 0.75, "bear": 0.45}
 
-    for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
+    active_cal = calendar
+    calendar_warnings: List[str] = []
+    calendar_fallback = False
+    if active_cal is not None:
+        audit = audit_price_dates(ref_dates, active_cal)
+        calendar_warnings = list(audit.warnings)
+        calendar_fallback = audit.used_fallback
+
+    if scheduled_rebalance_dates:
+        cal_for_res = active_cal or NSE_CALENDAR
+        date_to_pos = {d.date(): idx for idx, d in enumerate(ref_dates)}
+        rebal_windows: List[tuple[int, int]] = []
+        resolved_indices: List[int] = []
+        for req in scheduled_rebalance_dates:
+            res = resolve_rebalance_date(req, available_dates=ref_dates, calendar=cal_for_res)
+            if res.used_fallback:
+                calendar_fallback = True
+            if res.resolved_date is not None and res.resolved_date in date_to_pos:
+                pos = date_to_pos[res.resolved_date]
+                if pos < len(ref_dates) - 1:
+                    resolved_indices.append(pos)
+                    if res.shifted:
+                        rebalance_shifts.append({
+                            "requested": res.requested_date.isoformat(),
+                            "resolved": res.resolved_date.isoformat(),
+                            "reason": res.shift_reason,
+                        })
+        resolved_indices = sorted(set(resolved_indices))
+        for k, pos in enumerate(resolved_indices):
+            next_pos = resolved_indices[k + 1] if k + 1 < len(resolved_indices) else len(ref_dates) - 1
+            rebal_windows.append((pos, next_pos))
+    else:
+        rebal_windows = [
+            (i, min(i + rebalance_freq, len(ref_dates) - 1))
+            for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq)
+        ]
+
+    for i, window_end in rebal_windows:
         rebal_date = ref_dates[i]
 
         rows = []
@@ -1936,7 +2013,7 @@ def run_portfolio_backtest(
             "turnover_pct": round(turnover * 100.0, 1),
         })
 
-        for day_offset, j in enumerate(range(i, min(i + rebalance_freq, len(ref_dates) - 1))):
+        for day_offset, j in enumerate(range(i, window_end)):
             d0 = ref_dates[j]
             d1 = ref_dates[j + 1]
             day_ret = 0.0
@@ -1963,13 +2040,21 @@ def run_portfolio_backtest(
 
     ret_series = pd.Series(port_returns, index=port_dates, name="Portfolio Returns")
     equity = initial_capital * (1.0 + ret_series).cumprod()
-    metrics = compute_metrics(equity, initial_capital=initial_capital, risk_free_rate=risk_free_rate)
+    metrics = compute_metrics(
+        equity,
+        initial_capital=initial_capital,
+        risk_free_rate=risk_free_rate,
+        calendar=active_cal,
+    )
 
     return {
         "equity": equity,
         "returns": ret_series,
         "metrics": metrics,
         "rebalance_log": rebalance_log,
+        "rebalance_shifts": rebalance_shifts,
+        "calendar_warnings": calendar_warnings,
+        "calendar_fallback": calendar_fallback,
         "method": method,
         "n_rebalances": len(rebalance_log),
         "avg_turnover_pct": round(float(np.mean([r["turnover_pct"] for r in rebalance_log])), 1),

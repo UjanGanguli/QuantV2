@@ -52,6 +52,7 @@ from quant_engine import (
     run_backtest,
     run_walk_forward,
 )
+from trading_calendar import NSE_CALENDAR
 from views.helpers import (
     FACTOR_TOOLTIPS,
     dataframe_to_safe_csv_bytes,
@@ -213,6 +214,7 @@ def handle_single_stock_mode(
             min_hold_days=int(min_hold_days),
             integer_shares=integer_shares,
             check_intraday_stops=check_intraday_stops,
+            calendar=NSE_CALENDAR,
         )
 
         ticker_label = STOCK_UNIVERSE.get(selected_ticker, selected_ticker)
@@ -246,6 +248,8 @@ def handle_single_stock_mode(
 
         with st.spinner("Running backtest with vol-targeted sizing..."):
             bt_result = run_backtest(signal_df, config)
+            for cal_warn in bt_result.get("calendar_warnings", []):
+                st.warning(cal_warn)
 
         with st.spinner("Computing benchmark..."):
             bench_series = None
@@ -264,7 +268,11 @@ def handle_single_stock_mode(
             bench_returns = bench_equity.pct_change().dropna()
 
         metrics = compute_metrics(
-            bt_result["equity"], initial_capital, bench_returns, risk_free_rate=risk_free_rate,
+            bt_result["equity"],
+            initial_capital,
+            bench_returns,
+            risk_free_rate=risk_free_rate,
+            calendar=NSE_CALENDAR,
         )
         strat_returns = bt_result["equity"].pct_change().dropna()
 

@@ -42,6 +42,7 @@ from quant_engine import (
     run_long_short_backtest,
     run_portfolio_backtest,
 )
+from trading_calendar import NSE_CALENDAR
 from views.helpers import (
     FACTOR_TOOLTIPS,
     count_active_holdings,
@@ -195,7 +196,10 @@ def handle_cross_sectional_mode(
                 rank_buffer=rank_buffer,
                 execution_timing=execution_timing,
                 include_nse_charges=include_nse_charges,
+                calendar=NSE_CALENDAR,
             )
+        for cal_warn in port_bt.get("calendar_warnings", []):
+            st.warning(cal_warn)
 
         ic_results = None
         if run_ic:
