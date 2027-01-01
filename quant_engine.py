@@ -19,6 +19,12 @@ import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
 
+from liquidity_capacity import (
+    apply_participation_cap,
+    compute_rolling_median_traded_value,
+    estimate_days_to_trade,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -461,6 +467,8 @@ class BacktestConfig:
     min_hold_days: int = 0
     integer_shares: bool = False
     check_intraday_stops: bool = True
+    max_participation_rate: Optional[float] = None
+    liquidity_lookback: int = 20
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
@@ -494,6 +502,11 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     atr_arr = df["ATR"].values if "ATR" in df.columns else (df["ATR_pct"].values / 100.0 * close_arr)
     atr_pct_arr = df["ATR_pct"].values
     adv_arr = df["adv_20d"].values
+    median_tv_series = compute_rolling_median_traded_value(df, window=config.liquidity_lookback)
+    median_tv_arr = median_tv_series.values if len(median_tv_series) == len(df) else np.zeros(len(df))
+    clipped_trade_count = 0
+    liquidity_records: List[dict] = []
+    liquidity_blocked_reason = ""
     signal_strength_arr = (
         df["signal_strength"].values if "signal_strength" in df.columns else signal_arr.astype(float)
     )
@@ -512,6 +525,7 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 
     def _execute_buy(bar_idx: int, fill_price: float, bar_vol: float, sig_strength: float, regime: str) -> None:
         nonlocal capital, position, entry_price, entry_atr, peak_price, entry_date, entry_bar_idx, total_costs
+        nonlocal clipped_trade_count, liquidity_blocked_reason
         if capital <= 0 or fill_price <= 0:
             return
         if config.use_vol_sizing:
@@ -531,6 +545,55 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             return
 
         trade_value = qty * fill_price
+        med_tv = float(median_tv_arr[bar_idx]) if bar_idx < len(median_tv_arr) else 0.0
+        buy_clipped = False
+        buy_participation = 0.0
+        buy_est_days = 1.0
+        buy_unfilled = 0.0
+
+        if config.max_participation_rate is not None:
+            cap_res = apply_participation_cap(
+                {"ASSET": trade_value},
+                {"ASSET": med_tv},
+                config.max_participation_rate,
+            )
+            if cap_res["blocked"]:
+                liquidity_blocked_reason = cap_res["blocked_reason"]
+                clipped_trade_count += 1
+                liquidity_records.append({
+                    "date": dates[bar_idx],
+                    "type": "BUY",
+                    "requested_value": round(trade_value, 2),
+                    "filled_value": 0.0,
+                    "unfilled_value": round(trade_value, 2),
+                    "participation_pct": 0.0,
+                    "clipped": True,
+                    "est_days": float("inf"),
+                })
+                return
+            buy_clipped = bool(cap_res["clipped_by_name"].get("ASSET", False))
+            buy_participation = float(cap_res["participation_by_name"].get("ASSET", 0.0))
+            buy_est_days = float(cap_res["days_to_trade"].get("ASSET", 1.0))
+            buy_unfilled = float(cap_res["unfilled_remainder"].get("ASSET", 0.0))
+            if buy_clipped:
+                clipped_trade_count += 1
+                capped_val = float(cap_res["filled_orders"].get("ASSET", 0.0))
+                qty = np.floor(capped_val / fill_price) if config.integer_shares else (capped_val / fill_price)
+                if qty <= 0:
+                    return
+                trade_value = qty * fill_price
+            liquidity_records.append({
+                "date": dates[bar_idx],
+                "type": "BUY",
+                "requested_value": round(trade_value + buy_unfilled, 2),
+                "filled_value": round(trade_value, 2),
+                "unfilled_value": round(buy_unfilled, 2),
+                "participation_pct": round(buy_participation, 2),
+                "clipped": buy_clipped,
+                "est_days": round(buy_est_days, 2) if np.isfinite(buy_est_days) else float("inf"),
+            })
+        else:
+            buy_participation = (trade_value / med_tv * 100.0) if med_tv > 0 else 0.0
         cost = estimate_execution_cost(
             trade_value,
             float(adv_arr[bar_idx]),
@@ -578,6 +641,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             "cost": round(cost, 2),
             "regime": regime,
             "reason": "SIGNAL",
+            "clipped": buy_clipped,
+            "participation_pct": round(buy_participation, 2),
+            "est_days_to_trade": round(buy_est_days, 2) if np.isfinite(buy_est_days) else float("inf"),
         })
         signals_log.append({"date": dates[bar_idx], "action": "BUY", "price": fill_price})
 
@@ -601,6 +667,15 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 
         pnl_pct = (fill_price / entry_price - 1.0) * 100.0 if entry_price > 0 else 0.0
         hold_days = (dates[bar_idx] - entry_date).days if entry_date else 0
+        med_tv_sell = float(median_tv_arr[bar_idx]) if bar_idx < len(median_tv_arr) else 0.0
+        sell_participation = (trade_value / med_tv_sell * 100.0) if med_tv_sell > 0 else 0.0
+        sell_est_days = estimate_days_to_trade(trade_value, med_tv_sell, config.max_participation_rate)
+        sell_clipped = bool(
+            config.max_participation_rate is not None
+            and config.max_participation_rate > 0
+            and med_tv_sell > 0
+            and trade_value > med_tv_sell * config.max_participation_rate + 1e-9
+        )
 
         trades.append({
             "date": dates[bar_idx],
@@ -612,6 +687,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             "hold_days": hold_days,
             "regime": regime,
             "reason": reason,
+            "clipped": sell_clipped,
+            "participation_pct": round(sell_participation, 2),
+            "est_days_to_trade": round(sell_est_days, 2) if np.isfinite(sell_est_days) else float("inf"),
         })
         signals_log.append({"date": dates[bar_idx], "action": "SELL", "price": fill_price})
         position = 0.0
@@ -717,6 +795,13 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     daily_turnover = position_series.diff().abs()
     avg_turnover = float(daily_turnover.mean() / config.initial_capital) if config.initial_capital > 0 else 0.0
 
+    if config.max_participation_rate is None:
+        liquidity_mode = "uncapped"
+    elif config.max_participation_rate <= 0:
+        liquidity_mode = "blocked"
+    else:
+        liquidity_mode = "capped"
+
     return {
         "equity": equity_series,
         "trades": trades,
@@ -724,6 +809,11 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         "final_capital": equity_curve[-1] if equity_curve else config.initial_capital,
         "total_costs": total_costs,
         "avg_daily_turnover": avg_turnover,
+        "liquidity_mode": liquidity_mode,
+        "participation_rate": config.max_participation_rate,
+        "clipped_trade_count": clipped_trade_count,
+        "liquidity_records": liquidity_records,
+        "liquidity_blocked_reason": liquidity_blocked_reason,
     }
 
 
@@ -1811,6 +1901,8 @@ def run_portfolio_backtest(
     rank_buffer: int = 0,
     execution_timing: str = "close",
     include_nse_charges: bool = False,
+    max_participation_rate: Optional[float] = None,
+    liquidity_lookback: int = 20,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
@@ -1844,6 +1936,12 @@ def run_portfolio_backtest(
     rebalance_log = []
     exposures = []
     regime_multipliers = {"bull": 1.0, "neutral": 0.75, "bear": 0.45}
+    rolling_tv = {t: compute_rolling_median_traded_value(df, window=liquidity_lookback) for t, df in processed.items()}
+    pending_orders: Dict[str, float] = {}
+    clipped_trade_count = 0
+    latest_participation: Dict[str, float] = {}
+    latest_days_to_trade: Dict[str, float] = {}
+    liquidity_blocked_reason = ""
 
     for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
         rebal_date = ref_dates[i]
@@ -1911,9 +2009,38 @@ def run_portfolio_backtest(
         exposure = max(0.0, min(max_leverage, vol_scale * reg_mult))
         exposures.append(exposure)
         scaled_w = {t: w * exposure for t, w in w_map.items()}
-        target_sum = sum(scaled_w.values())
 
-        all_tickers = set(prev_weights) | set(scaled_w)
+        all_tickers = set(prev_weights) | set(scaled_w) | set(pending_orders)
+        desired_orders = {
+            t: (scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) * float(initial_capital)
+            for t in all_tickers
+        }
+        med_tv_map = {
+            t: float(rolling_tv[t].loc[rebal_date]) if t in rolling_tv and rebal_date in rolling_tv[t].index else 0.0
+            for t in all_tickers
+        }
+        cap_res = apply_participation_cap(
+            desired_orders,
+            med_tv_map,
+            max_participation_rate,
+            carry_forward=pending_orders,
+        )
+        pending_orders = dict(cap_res["unfilled_remainder"])
+        clipped_trade_count += int(cap_res["clipped_count"])
+        latest_participation = dict(cap_res["participation_by_name"])
+        latest_days_to_trade = dict(cap_res["days_to_trade"])
+        if cap_res["blocked"]:
+            liquidity_blocked_reason = cap_res["blocked_reason"]
+
+        if max_participation_rate is not None:
+            actual_w = {}
+            for t in all_tickers:
+                new_w = prev_weights.get(t, 0.0) + float(cap_res["filled_orders"].get(t, 0.0)) / float(initial_capital)
+                if abs(new_w) > 1e-9:
+                    actual_w[t] = max(0.0, new_w)
+            scaled_w = actual_w
+
+        target_sum = sum(scaled_w.values())
         buy_turn = sum(max(0.0, scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
         sell_turn = sum(max(0.0, prev_weights.get(t, 0.0) - scaled_w.get(t, 0.0)) for t in all_tickers)
         turnover = 0.5 * (buy_turn + sell_turn)
@@ -1965,6 +2092,13 @@ def run_portfolio_backtest(
     equity = initial_capital * (1.0 + ret_series).cumprod()
     metrics = compute_metrics(equity, initial_capital=initial_capital, risk_free_rate=risk_free_rate)
 
+    if max_participation_rate is None:
+        liquidity_mode = "uncapped"
+    elif max_participation_rate <= 0:
+        liquidity_mode = "blocked"
+    else:
+        liquidity_mode = "capped"
+
     return {
         "equity": equity,
         "returns": ret_series,
@@ -1974,5 +2108,12 @@ def run_portfolio_backtest(
         "n_rebalances": len(rebalance_log),
         "avg_turnover_pct": round(float(np.mean([r["turnover_pct"] for r in rebalance_log])), 1),
         "avg_exposure_pct": round(float(np.mean(exposures) * 100.0), 1) if exposures else 100.0,
+        "liquidity_mode": liquidity_mode,
+        "participation_rate": max_participation_rate,
+        "clipped_trade_count": clipped_trade_count,
+        "participation_by_name": latest_participation,
+        "days_to_trade": latest_days_to_trade,
+        "unfilled_remainders": pending_orders,
+        "liquidity_blocked_reason": liquidity_blocked_reason,
     }
 

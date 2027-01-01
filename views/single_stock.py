@@ -136,6 +136,11 @@ def build_run_summary_text(
             else "N/A"
         )
         lines.append(f"Total Costs: Rs. {total_costs:,.0f} | Cost Drag: {cost_drag}")
+    if "participation_rate" in ctx or "clipped_trade_count" in ctx:
+        part = ctx.get("participation_rate")
+        part_lbl = "Uncapped" if part is None else f"{float(part) * 100:.1f}%"
+        clipped_cnt = int(ctx.get("clipped_trade_count", 0))
+        lines.append(f"Liquidity Cap: {part_lbl} | Clipped Trades: {clipped_cnt}")
     return "\n".join(lines)
 
 
@@ -246,6 +251,8 @@ def handle_single_stock_mode(
 
         with st.spinner("Running backtest with vol-targeted sizing..."):
             bt_result = run_backtest(signal_df, config)
+            if bt_result.get("liquidity_blocked_reason"):
+                st.warning(bt_result["liquidity_blocked_reason"])
 
         with st.spinner("Computing benchmark..."):
             bench_series = None
