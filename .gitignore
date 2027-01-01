@@ -19,10 +19,18 @@ ENV/
 
 # Streamlit
 .streamlit/secrets.toml
+!.streamlit/secrets.toml.example
 
-# Environment & IDE
+# Environment, keys, and local overrides
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.local.toml
+*.local.json
 .vscode/
 .idea/
 *.swp

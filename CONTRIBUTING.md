@@ -27,3 +27,17 @@ New contributors should read the [collaborator guide](docs/collaborator_guide.md
 5. Run Tests: Execute pytest and ruff check locally before opening a pull request.
 6. Submit a Pull Request: Reference the linked issue and keep changes focused.
 7. Co-Authorship: All collaborative contributions support git co-authorship trailers (`Co-authored-by: Name <email>`).
+
+## Secret Scanning & Pre-Commit Setup
+
+CI runs Gitleaks on all pull requests and pushes to `main` (`.github/workflows/secret-scan.yml`). Contributors can also enable the optional local pre-commit hook:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Keep local secrets in `.env` or `.streamlit/secrets.toml` (both are gitignored; example templates such as `.env.example` remain trackable). If a real credential is ever committed or flagged:
+
+1. **Revoke and rotate the credential immediately** at the provider.
+2. Clean the commit or repository history as needed before pushing or re-opening a PR.
