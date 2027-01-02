@@ -18,6 +18,7 @@ from .helpers import (
 )
 from .news import handle_market_news_mode, render_news_cards
 from .single_stock import handle_single_stock_mode
+from .stress_scenarios import render_stress_scenario_panel
 
 __all__ = [
     "FACTOR_TOOLTIPS",
@@ -32,6 +33,7 @@ __all__ = [
     "render_accessible_image",
     "render_metric_card",
     "render_news_cards",
+    "render_stress_scenario_panel",
     "safe_external_url",
     "safe_filename",
 ]

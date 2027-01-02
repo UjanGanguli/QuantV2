@@ -51,6 +51,7 @@ from quantv2.ui.views.helpers import (
     safe_filename,
     short_window_warning,
 )
+from quantv2.ui.views.stress_scenarios import render_stress_scenario_panel
 
 
 def get_universe_sector_options(rank_df: pd.DataFrame) -> list[str]:
@@ -461,6 +462,11 @@ def _render_cross_sectional_results(
                     plot_holdings_correlation(res["universe_data"], list(active_weights.keys())),
                     use_container_width=True,
                 )
+
+            render_stress_scenario_panel(
+                float(alloc_capital),
+                {ticker: weight * alloc_capital for ticker, weight in active_weights.items()},
+            )
         else:
             st.info(empty_filter_guidance())
 
