@@ -22,12 +22,12 @@ jobs:
           mods={'quant_engine':'core','alpha_signals':'core','data_layer':'data','url_safety':'data','charts':'ui','data_controls':'ui','engineering_controls':'ui','overlay_controls':'ui','portfolio_controls':'ui','product_controls':'ui','robustness_controls':'ui','validation_controls':'ui','delivery_automations':'automations','research_automations':'automations'}
           for pkg in ['quantv2','quantv2/core','quantv2/data','quantv2/ui','quantv2/automations']:
               pathlib.Path(pkg).mkdir(parents=True,exist_ok=True)
-              pathlib.Path(pkg,'__init__.py').write_text('')
+              pathlib.Path(pkg,'__init__.py').write_text('# SPDX-FileCopyrightText: 2026 Ujan Ganguli'+chr(10)+'# SPDX-License-Identifier: MIT'+chr(10))
           for m,p in mods.items():
               subprocess.run(['git','mv',m+'.py',f'quantv2/{p}/{m}.py'],check=True)
           subprocess.run(['git','mv','views','quantv2/ui/views'],check=True)
           v=pathlib.Path('quantv2/ui/views/__init__.py')
-          if not v.exists(): v.write_text('')
+          if not v.exists(): v.write_text('# SPDX-FileCopyrightText: 2026 Ujan Ganguli'+chr(10)+'# SPDX-License-Identifier: MIT'+chr(10))
           exts={'.py','.md','.yml','.yaml','.toml','.txt','.sh','.json','.cfg'}
           for f in pathlib.Path('.').rglob('*'):
               if '.git' in f.parts or not f.is_file() or f.suffix not in exts: continue
@@ -43,7 +43,7 @@ jobs:
               t=re.sub(r'\bfrom views\.','from quantv2.ui.views.',t)
               t=re.sub(r'\bimport views\.','import quantv2.ui.views.',t); t=re.sub(r'\bfrom views import\b','from quantv2.ui.views import',t); t=re.sub(r'\bimport views\b','from quantv2.ui import views',t)
               t=t.replace('"views.','"quantv2.ui.views.').replace("'views.","'quantv2.ui.views.")
-              t=t.replace('`views/','`quantv2/ui/views/').replace(' views/',' quantv2/ui/views/')
+              t=t.replace('`views/','`quantv2/ui/views/').replace(' views/',' quantv2/ui/views/'); t=t.replace('/"views"','/"quantv2"/"ui"/"views"')
               if t!=o: f.write_text(t)
           r=pathlib.Path('README.md'); t=r.read_text()
           if '## Project Structure' not in t:
@@ -51,7 +51,7 @@ jobs:
               r.write_text(t)
           PY
       - run: ruff check --fix . && ruff check .
-      - run: touch conftest.py && pytest -q
+      - run: echo '# SPDX-FileCopyrightText: 2026 Ujan Ganguli' > conftest.py; echo '# SPDX-License-Identifier: MIT' >> conftest.py && pytest -q
       - name: Commit refactor and remove this workflow
         run: |
           git config user.name github-actions
