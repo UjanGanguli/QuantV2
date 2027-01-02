@@ -228,7 +228,12 @@ def test_validate_ohlcv_bars_rejects_price_volume_and_envelope_rules():
     low_above_high.iloc[4, low_above_high.columns.get_loc("Open")] = 121.0
     low_above_high.iloc[4, low_above_high.columns.get_loc("Close")] = 122.0
     err = data_layer.validate_ohlcv_bars(low_above_high, "LAH.NS")
-    assert err is not None and "LAH.NS" in err and "2026-01-09" in err and ("low is above" in err or "high is below" in err)
+    assert (
+        err is not None
+        and "LAH.NS" in err
+        and "2026-01-09" in err
+        and ("low is above" in err or "high is below" in err)
+    )
 
 
 def test_validate_ohlcv_bars_sanitizes_control_chars_in_ticker():

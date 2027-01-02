@@ -13,6 +13,7 @@
 
 import hashlib
 import json
+import math
 import re
 from datetime import date, timedelta
 from typing import Optional
@@ -20,12 +21,14 @@ from typing import Optional
 import pandas as pd
 import streamlit as st
 
+from quantv2.core.log_safety import get_safe_logger, safe_log_value
 from quantv2.core.quant_engine import (
     STOCK_SECTORS,
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
     normalize_nse_ticker,
 )
+from quantv2.core.workload_limits import WorkloadLimitError, validate_preset_workload
 from quantv2.data.data_layer import (
     NEWS_CATEGORIES,
     fetch_category_news,
@@ -43,6 +46,8 @@ from quantv2.ui.views import (
     safe_filename,
 )
 from quantv2.ui.views.glossary import GLOSSARY_CATEGORIES
+
+logger = get_safe_logger(__name__)
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -363,12 +368,203 @@ def _on_universe_preset_change():
         st.session_state["w_selected_universe"] = list(UNIVERSE_PRESETS[preset_name])
 
 
-def sync_preset_to_session_state(preset: dict) -> None:
-    """Sync validated preset fields into Streamlit sidebar widget state before rendering."""
-    if not isinstance(preset, dict):
-        return
+_VALID_QUERY_TICKER_RE = re.compile(r"^[A-Z0-9&._^-]{1,24}$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-    if preset.get("mode") in ("Single Stock", "Cross-Sectional", "Market News", "Finance Glossary"):
+MODE_OPTIONS = ("Single Stock", "Cross-Sectional", "Market News", "Finance Glossary")
+BENCHMARK_OPTIONS = ("Buy & Hold (Stock)", "Nifty 50 (^NSEI)")
+PORT_METHOD_OPTIONS = ("inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity")
+PERIOD_OPTIONS = ("1y", "2y", "5y")
+EXECUTION_TIMING_OPTIONS = ("next_open", "next_close", "same_close")
+WF_OBJECTIVE_OPTIONS = ("sharpe", "calmar", "total_return")
+
+PRESET_SCHEMA: dict[str, tuple] = {
+    "mode": ("enum", MODE_OPTIONS),
+    "selected_ticker": ("ticker",),
+    "benchmark_choice": ("enum", BENCHMARK_OPTIONS),
+    "universe_preset": ("universe_preset",),
+    "cs_universe_tickers": ("ticker_list",),
+    "top_n": ("int", 3, 10),
+    "port_method": ("enum", PORT_METHOD_OPTIONS),
+    "max_sector_pct": ("pct", 25.0, 100.0),
+    "rank_buffer": ("int", 0, 5),
+    "run_long_short": ("bool",),
+    "bottom_n": ("int", 3, 10),
+    "rebal_freq": ("int", 5, 60),
+    "run_ic": ("bool",),
+    "cs_regime_scale": ("bool",),
+    "period": ("enum", PERIOD_OPTIONS),
+    "use_custom_dates": ("bool",),
+    "start_date": ("date",),
+    "end_date": ("date",),
+    "ma_fast": ("int", 5, 50),
+    "ma_slow": ("int", 20, 200),
+    "wt_mom": ("float", 0.0, 2.0),
+    "wt_mr": ("float", 0.0, 2.0),
+    "wt_vol": ("float", 0.0, 2.0),
+    "use_vol_sizing": ("bool",),
+    "target_vol": ("pct", 5.0, 30.0),
+    "max_position": ("pct", 20.0, 100.0),
+    "regime_aware": ("bool",),
+    "quality_filter": ("bool",),
+    "initial_capital": ("float", 1000.0, None),
+    "slippage": ("int", 0, None),
+    "commission": ("int", 0, None),
+    "execution_timing": ("enum", EXECUTION_TIMING_OPTIONS),
+    "include_nse_charges": ("bool",),
+    "integer_shares": ("bool",),
+    "risk_free_rate": ("pct", 0.0, 10.0),
+    "use_wilder_rsi": ("bool",),
+    "check_intraday_stops": ("bool",),
+    "atr_stop_mult": ("float", 0.0, 6.0),
+    "trailing_stop_pct": ("pct", 0.0, 25.0),
+    "min_hold_days": ("int", 0, 60),
+    "max_hold_days": ("int", 0, 252),
+    "exit_mc_threshold": ("float", 0.90, 1.10),
+    "rsi_exit": ("int", 50, 95),
+    "mc_exit_horizon": ("int", 1, 30),
+    "mc_exit_sims": ("int", 100, 2000),
+    "lookback": ("int", 20, 120),
+    "random_seed": ("int", 0, 99999),
+    "run_wf": ("bool",),
+    "wf_folds": ("int", 3, 8),
+    "wf_train_pct": ("pct", 50.0, 85.0),
+    "wf_objective": ("enum", WF_OBJECTIVE_OPTIONS),
+    "short_borrow_bps": ("float", 0.0, 500.0),
+    "run_sig_test": ("bool",),
+}
+
+
+def _sanitize_preset_label(value: object, max_len: int = 40) -> str:
+    """Return a single-line, Markdown-safe label truncated for preset error messages."""
+    text = str(value).replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = "".join(ch for ch in text if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+    cleaned = cleaned.replace("`", "'")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len] + "..."
+    return cleaned or "<empty>"
+
+
+def _reject_nonfinite_json(token: str) -> None:
+    raise ValueError("Preset JSON must not contain NaN or Infinity values.")
+
+
+def _parse_strict_preset_json(raw_bytes: bytes) -> dict:
+    """Decode UTF-8 preset JSON while rejecting NaN, Infinity, and non-object roots."""
+    loaded_cfg = json.loads(raw_bytes.decode("utf-8"), parse_constant=_reject_nonfinite_json)
+    if not isinstance(loaded_cfg, dict):
+        raise ValueError("Preset JSON must be an object.")
+    return loaded_cfg
+
+
+def _is_valid_preset_ticker(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip().upper()
+    return bool(cleaned) and (value in STOCK_UNIVERSE or bool(_VALID_QUERY_TICKER_RE.match(cleaned)))
+
+
+def _is_valid_iso_date(value: object) -> bool:
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def validate_preset(preset: object) -> Optional[str]:
+    """Validate a preset dictionary against PRESET_SCHEMA without mutating state.
+
+    Returns None when valid, or a short single-line error message naming the failing
+    field and reason.
+    """
+    if not isinstance(preset, dict):
+        return "Invalid preset: expected a JSON object."
+
+    for key in preset.keys():
+        if not isinstance(key, str):
+            return f"Invalid preset: non-string key ({_sanitize_preset_label(key)})."
+        if key not in PRESET_SCHEMA:
+            return f"Invalid preset: unknown field '{_sanitize_preset_label(key)}'."
+
+    for key, val in preset.items():
+        spec = PRESET_SCHEMA[key]
+        kind = spec[0]
+        if kind == "bool":
+            if not isinstance(val, bool):
+                return f"Invalid preset field '{key}': expected a boolean."
+        elif kind == "int":
+            lo, hi = spec[1], spec[2]
+            if not isinstance(val, int) or isinstance(val, bool):
+                return f"Invalid preset field '{key}': expected an integer."
+            if val < lo or (hi is not None and val > hi):
+                bounds = f"{lo} to {hi}" if hi is not None else f">= {lo}"
+                return f"Invalid preset field '{key}': value must be in range {bounds}."
+        elif kind == "float":
+            lo, hi = spec[1], spec[2]
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+                return f"Invalid preset field '{key}': expected a finite number."
+            fval = float(val)
+            if fval < lo or (hi is not None and fval > hi):
+                bounds = f"{lo} to {hi}" if hi is not None else f">= {lo}"
+                return f"Invalid preset field '{key}': value must be in range {bounds}."
+        elif kind == "pct":
+            pct_lo, pct_hi = spec[1], spec[2]
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+                return f"Invalid preset field '{key}': expected a finite number."
+            fval = float(val)
+            pct = fval if fval > 1.0 else fval * 100.0
+            if pct < pct_lo or pct > pct_hi:
+                return f"Invalid preset field '{key}': equivalent percentage must be between {pct_lo:g}% and {pct_hi:g}%."
+        elif kind == "enum":
+            allowed = spec[1]
+            if not isinstance(val, str) or val not in allowed:
+                return f"Invalid preset field '{key}': unsupported option '{_sanitize_preset_label(val)}'."
+        elif kind == "universe_preset":
+            if not isinstance(val, str) or val not in UNIVERSE_PRESETS:
+                return f"Invalid preset field '{key}': unknown universe preset '{_sanitize_preset_label(val)}'."
+        elif kind == "ticker":
+            if not _is_valid_preset_ticker(val):
+                return f"Invalid preset field '{key}': invalid ticker '{_sanitize_preset_label(val)}'."
+        elif kind == "ticker_list":
+            if not isinstance(val, list) or not val:
+                return f"Invalid preset field '{key}': expected a non-empty list of tickers."
+            for item in val:
+                if not _is_valid_preset_ticker(item):
+                    return f"Invalid preset field '{key}': invalid ticker '{_sanitize_preset_label(item)}'."
+        elif kind == "date":
+            if val is not None and not _is_valid_iso_date(val):
+                return f"Invalid preset field '{key}': expected YYYY-MM-DD date or null."
+
+    if "ma_fast" in preset and "ma_slow" in preset:
+        if preset["ma_fast"] >= preset["ma_slow"]:
+            return "Invalid preset: 'ma_fast' must be strictly smaller than 'ma_slow'."
+
+    if preset.get("start_date") is not None and preset.get("end_date") is not None:
+        if preset["start_date"] >= preset["end_date"]:
+            return "Invalid preset: 'start_date' must be earlier than 'end_date'."
+
+    if "min_hold_days" in preset and "max_hold_days" in preset:
+        if preset["max_hold_days"] > 0 and preset["min_hold_days"] > preset["max_hold_days"]:
+            return "Invalid preset: 'min_hold_days' must not exceed 'max_hold_days'."
+
+    return None
+
+
+def sync_preset_to_session_state(preset: dict) -> Optional[str]:
+    """Validate and atomically sync preset fields into Streamlit sidebar widget state."""
+    err = validate_preset(preset)
+    if err is not None:
+        return err
+    try:
+        validate_preset_workload(preset)
+    except WorkloadLimitError as exc:
+        return str(exc)
+
+    if "mode" in preset:
         st.session_state["w_mode"] = preset["mode"]
     if "selected_ticker" in preset:
         t = str(preset["selected_ticker"])
@@ -377,20 +573,20 @@ def sync_preset_to_session_state(preset: dict) -> None:
             st.session_state["w_custom_ticker"] = ""
         elif t:
             st.session_state["w_custom_ticker"] = t
-    if preset.get("benchmark_choice") in ("Buy & Hold (Stock)", "Nifty 50 (^NSEI)"):
+    if "benchmark_choice" in preset:
         st.session_state["w_benchmark_choice"] = preset["benchmark_choice"]
-    if preset.get("universe_preset") in UNIVERSE_PRESETS:
+    if "universe_preset" in preset:
         st.session_state["w_universe_preset"] = preset["universe_preset"]
         if "cs_universe_tickers" not in preset:
             st.session_state["w_selected_universe"] = list(UNIVERSE_PRESETS[preset["universe_preset"]])
-    if isinstance(preset.get("cs_universe_tickers"), list):
+    if "cs_universe_tickers" in preset:
         raw_list = [normalize_nse_ticker(str(x)) for x in preset["cs_universe_tickers"]]
         raw_list = [x for x in raw_list if x]
         st.session_state["w_selected_universe"] = [x for x in raw_list if x in STOCK_UNIVERSE]
         st.session_state["w_extra_universe"] = ", ".join(x for x in raw_list if x not in STOCK_UNIVERSE)
     if "top_n" in preset:
         st.session_state["w_top_n"] = _clamp_int(preset["top_n"], 3, 10)
-    if preset.get("port_method") in ("inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"):
+    if "port_method" in preset:
         st.session_state["w_port_method"] = preset["port_method"]
     if "max_sector_pct" in preset:
         val = float(preset["max_sector_pct"])
@@ -408,20 +604,14 @@ def sync_preset_to_session_state(preset: dict) -> None:
         st.session_state["w_run_ic"] = bool(preset["run_ic"])
     if "cs_regime_scale" in preset:
         st.session_state["w_cs_regime_scale"] = bool(preset["cs_regime_scale"])
-    if preset.get("period") in ("1y", "2y", "5y"):
+    if "period" in preset:
         st.session_state["w_period"] = preset["period"]
     if "use_custom_dates" in preset:
         st.session_state["w_use_custom_dates"] = bool(preset["use_custom_dates"])
-    if preset.get("start_date"):
-        try:
-            st.session_state["w_start_date"] = date.fromisoformat(str(preset["start_date"]))
-        except ValueError:
-            pass
-    if preset.get("end_date"):
-        try:
-            st.session_state["w_end_date"] = date.fromisoformat(str(preset["end_date"]))
-        except ValueError:
-            pass
+    if preset.get("start_date") is not None:
+        st.session_state["w_start_date"] = date.fromisoformat(preset["start_date"])
+    if preset.get("end_date") is not None:
+        st.session_state["w_end_date"] = date.fromisoformat(preset["end_date"])
     if "ma_fast" in preset:
         st.session_state["w_ma_fast"] = _clamp_int(preset["ma_fast"], 5, 50)
     if "ma_slow" in preset:
@@ -452,7 +642,7 @@ def sync_preset_to_session_state(preset: dict) -> None:
         st.session_state["w_slippage"] = max(0, int(preset["slippage"]))
     if "commission" in preset:
         st.session_state["w_commission"] = max(0, int(preset["commission"]))
-    if preset.get("execution_timing") in ("next_open", "next_close", "same_close"):
+    if "execution_timing" in preset:
         st.session_state["w_execution_timing"] = preset["execution_timing"]
     if "include_nse_charges" in preset:
         st.session_state["w_include_nse_charges"] = bool(preset["include_nse_charges"])
@@ -496,18 +686,23 @@ def sync_preset_to_session_state(preset: dict) -> None:
         val = float(preset["wf_train_pct"])
         pct = val if val > 1.0 else val * 100.0
         st.session_state["w_wf_train_pct_num"] = _clamp_int(round(pct / 5.0) * 5, 50, 85)
-    if preset.get("wf_objective") in ("sharpe", "calmar", "total_return"):
+    if "wf_objective" in preset:
         st.session_state["w_wf_objective"] = preset["wf_objective"]
     if "short_borrow_bps" in preset:
         st.session_state["w_short_borrow_bps"] = _clamp_int(round(float(preset["short_borrow_bps"]) / 25.0) * 25, 0, 500)
     if "run_sig_test" in preset:
         st.session_state["w_run_sig_test"] = bool(preset["run_sig_test"])
+    return None
 
 
 def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
-    """Apply loaded preset overrides cleanly across both Single-Stock and Cross-Sectional modes."""
-    if not isinstance(preset, dict):
+    """Apply validated preset overrides cleanly across both Single-Stock and Cross-Sectional modes."""
+    if preset is None:
         return params
+    err = validate_preset(preset)
+    if err is not None:
+        st.error(err)
+        return dict(params)
     out = dict(params)
     for key, caster in (
         ("ma_fast", int),
@@ -571,11 +766,18 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
 
 def _apply_starter_preset(name: str) -> None:
     preset = STARTER_PRESETS.get(name)
-    if preset:
-        cfg = dict(preset)
-        st.session_state["_pending_preset_v2"] = cfg
-        st.session_state["_preset_notice_v2"] = f"Starter template '{name}' applied to sidebar controls."
+    if not preset:
+        return
+    cfg = dict(preset)
+    err = validate_preset(cfg)
+    if err is not None:
+        st.session_state.pop("_preset_notice_v2", None)
+        st.session_state["_preset_error_v2"] = f"Invalid starter preset: {err}"
         st.rerun()
+    st.session_state.pop("_preset_error_v2", None)
+    st.session_state["_pending_preset_v2"] = cfg
+    st.session_state["_preset_notice_v2"] = f"Starter template '{name}' applied to sidebar controls."
+    st.rerun()
 
 
 STARTER_PRESETS = {
@@ -603,7 +805,7 @@ STARTER_PRESETS = {
     },
     "Momentum Core": {
         "mode": "Cross-Sectional",
-        "universe_preset": "Nifty Top 15 (Default)",
+        "universe_preset": "All 20 NSE Large-Cap",
         "period": "5y",
         "use_custom_dates": False,
         "top_n": 5,
@@ -668,8 +870,6 @@ def _render_disclaimer() -> None:
 # MAIN APP
 # ══════════════════════════════════════════════════════════════════
 
-_VALID_QUERY_TICKER_RE = re.compile(r"^[A-Z0-9&._^-]{1,24}$")
-
 
 def resolve_query_ticker(raw_ticker: Optional[str]) -> Optional[str]:
     """Validate and normalize a ticker query parameter, returning None if invalid."""
@@ -712,8 +912,12 @@ def _sync_ticker_to_query_params(ticker: str) -> None:
 
 def main():
     pending_preset = st.session_state.pop("_pending_preset_v2", None)
-    if isinstance(pending_preset, dict):
-        sync_preset_to_session_state(pending_preset)
+    if pending_preset is not None:
+        preset_err = sync_preset_to_session_state(pending_preset)
+        if preset_err is not None:
+            st.session_state.pop("_preset_notice_v2", None)
+            st.session_state["_preset_error_v2"] = preset_err
+            st.error(preset_err)
     _init_ticker_from_query_params()
 
     # ── SIDEBAR ──
@@ -723,7 +927,7 @@ def main():
 
         mode = st.radio(
             "Mode",
-            ["Single Stock", "Cross-Sectional", "Market News", "Finance Glossary"],
+            list(MODE_OPTIONS),
             horizontal=True, key="w_mode", label_visibility="collapsed",
         )
 
@@ -798,7 +1002,7 @@ def main():
             _sync_ticker_to_query_params(selected_ticker)
             benchmark_choice = st.selectbox(
                 "Benchmark",
-                options=["Buy & Hold (Stock)", "Nifty 50 (^NSEI)"],
+                options=list(BENCHMARK_OPTIONS),
                 key="w_benchmark_choice",
             )
             universe_preset = st.session_state.get("w_universe_preset", list(UNIVERSE_PRESETS.keys())[0])
@@ -843,7 +1047,7 @@ def main():
             )
             port_method = st.selectbox(
                 "Weighting Method",
-                ["inverse_vol", "equal_weight", "signal_weighted", "min_variance", "risk_parity"],
+                list(PORT_METHOD_OPTIONS),
                 key="w_port_method",
                 help="Allocation scheme used to size weights across selected top stocks.",
             )
@@ -909,7 +1113,7 @@ def main():
                 start_date_str = None
                 end_date_str = None
                 period = st.select_slider(
-                    "Period", options=["1y", "2y", "5y"], value="5y",
+                    "Period", options=list(PERIOD_OPTIONS), value="5y",
                     label_visibility="collapsed", key="w_period",
                 )
 
@@ -967,7 +1171,7 @@ def main():
                 slippage = st.number_input("Base Slippage (bps)", value=5, step=1, key="w_slippage")
                 commission = st.number_input("Commission (bps)", value=10, step=1, key="w_commission")
                 execution_timing = st.selectbox(
-                    "Execution Timing", ["next_open", "next_close", "same_close"], key="w_execution_timing",
+                    "Execution Timing", list(EXECUTION_TIMING_OPTIONS), key="w_execution_timing",
                     help="next_open avoids lookahead bias by filling signals on the next day's open.",
                 )
                 include_nse_charges = st.toggle(
@@ -1015,7 +1219,7 @@ def main():
                     wf_folds = st.slider("Number of Folds", 3, 8, 5, key="w_wf_folds")
                     wf_train_pct = st.slider("Train Split (%)", 50, 85, 70, 5, key="w_wf_train_pct_num") / 100.0
                     wf_objective = st.selectbox(
-                        "Optimize Metric", ["sharpe", "calmar", "total_return"], key="w_wf_objective",
+                        "Optimize Metric", list(WF_OBJECTIVE_OPTIONS), key="w_wf_objective",
                     )
                 else:
                     wf_folds = int(st.session_state.get("w_wf_folds", 5))
@@ -1034,15 +1238,27 @@ def main():
                     upload_sig = f"{uploaded_preset.name}:{hashlib.sha256(raw_bytes).hexdigest()}"
                     if st.session_state.get("_last_uploaded_preset_sig") != upload_sig:
                         try:
-                            loaded_cfg = json.loads(raw_bytes.decode("utf-8"))
-                            if not isinstance(loaded_cfg, dict):
-                                raise ValueError("Preset JSON must be an object.")
+                            loaded_cfg = _parse_strict_preset_json(raw_bytes)
+                            validation_err = validate_preset(loaded_cfg)
+                            if validation_err is not None:
+                                raise ValueError(validation_err)
                             st.session_state["_last_uploaded_preset_sig"] = upload_sig
+                            st.session_state.pop("_preset_error_v2", None)
                             st.session_state["_pending_preset_v2"] = loaded_cfg
                             st.session_state["_preset_notice_v2"] = "Preset JSON loaded and synced to sidebar controls."
                             st.rerun()
                         except Exception as exc:
-                            st.error(f"Invalid preset JSON: {exc}")
+                            st.session_state["_last_uploaded_preset_sig"] = upload_sig
+                            st.session_state.pop("_preset_notice_v2", None)
+                            st.session_state.pop("_pending_preset_v2", None)
+                            st.session_state["_preset_error_v2"] = f"Invalid preset JSON: {exc}"
+                            logger.warning(
+                                "Invalid preset JSON upload (%s): %s",
+                                safe_log_value(uploaded_preset.name),
+                                safe_log_value(exc),
+                            )
+                if st.session_state.get("_preset_error_v2"):
+                    st.error(st.session_state["_preset_error_v2"])
                 elif st.session_state.get("_preset_notice_v2"):
                     st.caption(st.session_state["_preset_notice_v2"])
 

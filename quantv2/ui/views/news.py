@@ -326,3 +326,8 @@ def handle_market_news_mode(
 
     st.markdown("###")
     render_news_cards(articles, csv_filename="quantengine_market_news.csv")
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
+"""Stock market and category news views for QuantEngine v2."""
+

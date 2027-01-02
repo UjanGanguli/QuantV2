@@ -75,10 +75,7 @@ def observability_record(event: str, fields: Mapping[str, object]) -> dict[str, 
     """Build a log record while redacting secret looking fields."""
     if not event.strip():
         raise ValueError("event is required")
-    safe = {
-        key: "[redacted]" if key.lower() in SECRET_KEYS else value
-        for key, value in fields.items()
-    }
+    safe = {key: "[redacted]" if key.lower() in SECRET_KEYS else value for key, value in fields.items()}
     return {"event": event.strip(), "fields": safe}
 
 

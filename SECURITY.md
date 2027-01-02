@@ -36,3 +36,7 @@ To help maintainers investigate and resolve the issue quickly, please include:
 ## Scope Notes
 
 QuantEngine is a local research and backtesting tool that fetches public market data via `yfinance`. Issues arising solely from upstream Yahoo Finance API availability or third-party data accuracy are outside the scope of security vulnerabilities unless they introduce unsafe parsing, code execution, or credential exposure in this repository.
+
+## Shared Cache Isolation Rules
+
+All shared Streamlit caches (`@st.cache_data` / `@st.cache_resource`) must declare explicit `ttl` and `max_entries` bounds and key on every output-affecting input (symbol, range, interval, adjustment, provider, and schema version). Secrets, `st.session_state`, uploaded files, and per-user data must never be placed in shared caches.

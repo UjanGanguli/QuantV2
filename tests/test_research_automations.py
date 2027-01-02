@@ -30,7 +30,14 @@ def test_research_checks_pass_and_fail_closed():
     assert len(str(auto.reproducibility_record(7, {"window": 20})["digest"])) == 64
 
 
-@pytest.mark.parametrize("call", [lambda: auto.capacity_check(100.0, 1000.0, 0.5), lambda: auto.news_check(2.0, 1.0), lambda: auto.cost_check(0.1, [-0.1])])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: auto.capacity_check(100.0, 1000.0, 0.5),
+        lambda: auto.news_check(2.0, 1.0),
+        lambda: auto.cost_check(0.1, [-0.1]),
+    ],
+)
 def test_research_automations_reject_unsafe(call):
     with pytest.raises(ValueError):
         call()

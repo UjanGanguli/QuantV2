@@ -96,9 +96,7 @@ def test_render_news_cards_escapes_markdown_and_keeps_csv_raw():
 
     # Headline uses st.markdown without unsafe_allow_html and wraps escaped title in bold.
     safe_md_calls = [
-        call.args[0]
-        for call in mock_st.markdown.call_args_list
-        if not call.kwargs.get("unsafe_allow_html")
+        call.args[0] for call in mock_st.markdown.call_args_list if not call.kwargs.get("unsafe_allow_html")
     ]
     assert safe_md_calls == [f"**{escape_markdown(raw_title)}**"]
     assert r"\[Click\]" in safe_md_calls[0]
@@ -123,9 +121,7 @@ def test_render_news_cards_escapes_markdown_and_keeps_csv_raw():
 
     # Only the validated external article link emits an anchor tag.
     html_calls = [
-        call.args[0]
-        for call in mock_st.markdown.call_args_list
-        if call.kwargs.get("unsafe_allow_html") is True
+        call.args[0] for call in mock_st.markdown.call_args_list if call.kwargs.get("unsafe_allow_html") is True
     ]
     assert len(html_calls) == 1
     assert f'href="{valid_link}"' in html_calls[0]

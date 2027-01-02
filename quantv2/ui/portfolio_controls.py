@@ -126,7 +126,13 @@ def gateway_order(symbol: str, quantity: float, limit_price: float, mode: str) -
         raise ValueError("order inputs are invalid")
     if not guard["allowed"]:
         raise ValueError(str(guard["reason"]))
-    return {"symbol": symbol.strip().upper(), "quantity": quantity, "limit_price": limit_price, "mode": "paper", "sent": False}
+    return {
+        "symbol": symbol.strip().upper(),
+        "quantity": quantity,
+        "limit_price": limit_price,
+        "mode": "paper",
+        "sent": False,
+    }
 
 
 def margin_estimate(value: float, margin_rate: float, concentration: float) -> float:

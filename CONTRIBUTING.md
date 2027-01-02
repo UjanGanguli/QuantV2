@@ -71,3 +71,16 @@ AI tools may be used to help understand the codebase, draft code, or write tests
 - Do not use AI to generate low-effort or bulk pull requests, issue spam, or documentation-only churn with no real improvement. Such contributions may be closed.
 - Never paste credentials, private data, or proprietary code into AI tools, and do not submit AI output that reproduces copyrighted or proprietary material.
 - Maintainers may ask questions about your change; inability to explain it is grounds to request changes or close the pull request.
+## Secret Scanning & Pre-Commit Setup
+
+CI runs Gitleaks on all pull requests and pushes to `main` (`.github/workflows/secret-scan.yml`). Contributors can also enable the optional local pre-commit hook:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Keep local secrets in `.env` or `.streamlit/secrets.toml` (both are gitignored; example templates such as `.env.example` remain trackable). If a real credential is ever committed or flagged:
+
+1. **Revoke and rotate the credential immediately** at the provider.
+2. Clean the commit or repository history as needed before pushing or re-opening a PR.

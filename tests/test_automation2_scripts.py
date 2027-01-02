@@ -34,9 +34,7 @@ def test_docs_errors(tmp_path):
 def test_version_consistency():
     """Matching versions pass and mismatches are reported."""
     versions = load("check_version_consistency")
-    collected = versions.collect_versions(
-        'version: "1.2.3"\n', '[project]\nversion = "1.2.3"\n'
-    )
+    collected = versions.collect_versions('version: "1.2.3"\n', '[project]\nversion = "1.2.3"\n')
     assert collected == {"CITATION.cff": "1.2.3", "pyproject.toml": "1.2.3"}
     assert versions.version_errors(collected) == []
     assert versions.version_errors({"a": "1.0", "b": "2.0"})

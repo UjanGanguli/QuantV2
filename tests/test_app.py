@@ -117,7 +117,10 @@ def test_plotly_chart_builders_return_figures():
     assert isinstance(charts.plot_regime_timeline(sig_df), go.Figure)
 
     boot = bootstrap_sharpe_ci(strat_rets, n_bootstrap=100, seed=42)
-    assert isinstance(charts.plot_sharpe_bootstrap(boot["distribution"], boot["ci_low"], boot["ci_high"], boot["sharpe_mean"]), go.Figure)
+    assert isinstance(
+        charts.plot_sharpe_bootstrap(boot["distribution"], boot["ci_low"], boot["ci_high"], boot["sharpe_mean"]),
+        go.Figure,
+    )
 
     wf = run_walk_forward(sig_df, cfg, n_folds=3)
     assert isinstance(charts.plot_walk_forward_results(wf), go.Figure)
@@ -642,6 +645,8 @@ def test_glossary_csv_export_contains_all_entries_and_quotes_commas():
     turnover_row = next(r for r in rows if r["term"] == "Turnover")
     assert "," in turnover_row["plain_meaning"]
     assert turnover_row["plain_meaning"] == GLOSSARY_ENTRIES[0]["plain_meaning"]
+
+
 def test_highlight_glossary_match_preserves_case_and_escapes_html():
     from quantv2.ui.views.glossary import highlight_glossary_match
 
@@ -836,7 +841,7 @@ def test_ui_declutter_layout_markers():
     source = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
     assert 'st.markdown("###")' not in source
     assert 'with st.expander("Templates & Data", expanded=False):' in source
-    assert "with st.expander(\"What's New in v2\", expanded=False):" in source
+    assert 'with st.expander("What\'s New in v2", expanded=False):' in source
     assert "Available Universe ({len(STOCK_UNIVERSE)} stocks)" in source
     assert ".block-container { padding-top: 4.5rem;" in source
 
@@ -964,5 +969,3 @@ def test_market_news_source_filter_in_app():
         assert not at.exception
         assert any("Reuters market rally" in m.value for m in at.markdown)
         assert any("Bloomberg macro update" in m.value for m in at.markdown)
-
-

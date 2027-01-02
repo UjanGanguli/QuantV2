@@ -28,9 +28,8 @@ from quantv2.data.data_layer import (
     fetch_multi_with_issues,
     validate_ohlcv_bars,
 )
-from quantv2.data.data_layer import (
-    fetch_multi as _default_fetch_multi,
-)
+from quantv2.data.data_layer import fetch_multi as _default_fetch_multi
+from quantv2.data.trading_calendar import NSE_CALENDAR
 from quantv2.ui.charts import (
     CHART_LAYOUT,
     plot_drawdown,
@@ -195,7 +194,10 @@ def handle_cross_sectional_mode(
                 rank_buffer=rank_buffer,
                 execution_timing=execution_timing,
                 include_nse_charges=include_nse_charges,
+                calendar=NSE_CALENDAR,
             )
+        for cal_warn in port_bt.get("calendar_warnings", []):
+            st.warning(cal_warn)
 
         ic_results = None
         if run_ic:
@@ -728,3 +730,11 @@ def _render_cross_sectional_results(
             st.warning(f"Long-Short: {ls_result['error']}")
         else:
             st.info("Enable Long-Short Backtest in the sidebar to simulate market-neutral returns.")
+# SPDX-FileCopyrightText: 2026 Ujan Ganguli
+# SPDX-License-Identifier: MIT
+
+"""Cross-Sectional portfolio construction and analytics dashboard view."""
+
+
+import pandas as pd  # noqa: E402
+

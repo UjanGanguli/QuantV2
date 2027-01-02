@@ -127,9 +127,7 @@ def test_render_news_cards_escapes_valid_https_link():
 
     mock_st.link_button.assert_not_called()
     html_calls = [
-        call.args[0]
-        for call in mock_st.markdown.call_args_list
-        if call.kwargs.get("unsafe_allow_html") is True
+        call.args[0] for call in mock_st.markdown.call_args_list if call.kwargs.get("unsafe_allow_html") is True
     ]
     assert len(html_calls) == 1
     anchor = html_calls[0]

@@ -25,7 +25,14 @@ def test_robustness_portfolio():
     assert robust.tax_drag(0.1, 0.5, 0.2) == pytest.approx(0.09)
 
 
-@pytest.mark.parametrize("call", [lambda: robust.parity_weights({"A": 0.0}), lambda: robust.tax_drag(0.1, 1.0, 2.0), lambda: robust.lag_sensitivity(0.0, 1.0)])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: robust.parity_weights({"A": 0.0}),
+        lambda: robust.tax_drag(0.1, 1.0, 2.0),
+        lambda: robust.lag_sensitivity(0.0, 1.0),
+    ],
+)
 def test_robustness_rejects_unsafe(call):
     with pytest.raises(ValueError):
         call()

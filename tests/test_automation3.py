@@ -60,7 +60,7 @@ def test_flaky_detection_and_junit():
     """Mixed outcomes across runs are flagged as flaky."""
     auto = load()
     xml = (
-        '<testsuites><testsuite>'
+        "<testsuites><testsuite>"
         '<testcase classname="t" name="a"/>'
         '<testcase classname="t" name="b"><failure/></testcase>'
         "</testsuite></testsuites>"
@@ -75,9 +75,7 @@ def test_coverage_trend_and_advisories():
     """Coverage, trend and advisory summaries render plainly."""
     auto = load()
     assert auto.coverage_percent({"totals": {"percent_covered": 82.5}}) == 82.5
-    assert auto.coverage_percent(
-        {"totals": {"covered_lines": 3, "num_statements": 4}}
-    ) == 75.0
+    assert auto.coverage_percent({"totals": {"covered_lines": 3, "num_statements": 4}}) == 75.0
     assert "up 2.50" in auto.trend_line("Coverage", 82.5, 80.0)
     alerts = [{"security_advisory": {"severity": "high"}}]
     assert "high: 1" in auto.advisory_summary(alerts)

@@ -1,9 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
 
-"""Market data fetching and caching utilities powered by Yahoo Finance."""
+"""Market data fetching and caching utilities powered by Yahoo Finance.
 
-import logging
+Shared Cache Isolation Policy:
+    All `@st.cache_data` / `@st.cache_resource` caches in this module are shared
+    across user sessions and MUST:
+    - Declare explicit `ttl` and `max_entries` bounds.
+    - Key on every input that affects output (ticker/symbol, range, interval,
+      adjustment, provider, and `CACHE_SCHEMA_VERSION`).
+    - Never store secrets, `st.session_state`, uploaded files, or per-user data.
+    - Return copy-safe values so caller mutations cannot poison cached entries.
+"""
+
 import math
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -12,17 +21,22 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
+from quantv2.core.log_safety import get_safe_logger
+from quantv2.core.log_safety import safe_log_value as _safe_log_value
+from quantv2.core.workload_limits import (
+    WorkloadLimitError,
+    validate_date_range,
+    validate_series_rows,
+    validate_ticker_count,
+)
+from quantv2.data.http_client import OutboundHTTPError, fetch_safe
 from quantv2.data.url_safety import safe_external_url
 
-logger = logging.getLogger(__name__)
-
-
-def _safe_log_value(value: object) -> str:
-    """Return a single line log safe representation without control characters."""
-    text = str(value).replace("\r", "?").replace("\n", "?")
-    return "".join(ch if ch.isprintable() else "?" for ch in text)
+logger = get_safe_logger(__name__)
 
 REQUIRED_OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
+CACHE_SCHEMA_VERSION = "v1"
+DEFAULT_DATA_PROVIDER = "yfinance"
 
 NEWS_CATEGORIES: Dict[str, Dict[str, object]] = {
     "India Equities & Indices": {
@@ -196,15 +210,26 @@ def _prepare_ohlcv(frame: pd.DataFrame) -> pd.DataFrame:
     return prices
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, max_entries=128, show_spinner=False)
 def fetch_data(
     ticker: str,
     period: str = "5y",
     auto_adjust: bool = True,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
 ) -> pd.DataFrame:
     """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
+    _ = (provider, schema_version)
+    dl_kwargs = dict(interval=interval, auto_adjust=auto_adjust, progress=False)
+    try:
+        validate_date_range(start_date, end_date)
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected fetch_data for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
+
     dl_kwargs = dict(interval="1d", auto_adjust=auto_adjust, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
@@ -215,6 +240,11 @@ def fetch_data(
     df = yf.download(ticker, **dl_kwargs)
     if df.empty:
         return pd.DataFrame()
+    try:
+        validate_series_rows(df, ticker=_sanitize_ticker(ticker))
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected series for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     if df.columns.duplicated().any():
@@ -234,19 +264,28 @@ def fetch_data(
     return prices
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, max_entries=32, show_spinner=False)
 def _fetch_multi_bundle(
     tickers: list,
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
 ) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
     """Fetch multi-ticker OHLCV data and per-ticker validation issues in one cached call."""
+    _ = (provider, schema_version)
     data: Dict[str, pd.DataFrame] = {}
     issues: Dict[str, str] = {}
     failed_validation: set[str] = set()
     if not tickers:
         return data, issues
+
+    dl_kwargs = dict(interval=interval, group_by="ticker", auto_adjust=auto_adjust, threads=True, progress=False)
+    validate_ticker_count(tickers, context="multi-ticker fetch")
+    validate_date_range(start_date, end_date)
 
     dl_kwargs = dict(interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
     if start_date and end_date:
@@ -274,7 +313,9 @@ def _fetch_multi_bundle(
                         failed_validation.add(t)
                         continue
                     if not all(col in t_frame.columns for col in REQUIRED_OHLCV_COLS):
-                        logger.warning("Batch frame for %s missing required OHLCV columns; falling back.", _safe_log_value(t))
+                        logger.warning(
+                            "Batch frame for %s missing required OHLCV columns; falling back.", _safe_log_value(t)
+                        )
                         continue
                     sub = _prepare_ohlcv(t_frame)
                     if not sub.empty:
@@ -291,7 +332,16 @@ def _fetch_multi_bundle(
 
     for t in tickers:
         if t not in data and t not in failed_validation:
-            df = fetch_data(t, period, start_date=start_date, end_date=end_date)
+            df = fetch_data(
+                t,
+                period,
+                auto_adjust=auto_adjust,
+                start_date=start_date,
+                end_date=end_date,
+                interval=interval,
+                provider=provider,
+                schema_version=schema_version,
+            )
             err = df.attrs.get("validation_error")
             if err:
                 issues[t] = err
@@ -305,10 +355,23 @@ def fetch_multi(
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
 ) -> Dict[str, pd.DataFrame]:
     """Fetch OHLCV data for multiple tickers in a concurrent batch with per-ticker fallback."""
-    data, _ = _fetch_multi_bundle(tickers, period, start_date=start_date, end_date=end_date)
-    return dict(data)
+    data, _ = _fetch_multi_bundle(
+        tickers,
+        period,
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+        auto_adjust=auto_adjust,
+        provider=provider,
+        schema_version=schema_version,
+    )
+    return {k: v.copy() for k, v in data.items()}
 
 
 def fetch_multi_with_issues(
@@ -316,10 +379,23 @@ def fetch_multi_with_issues(
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
 ) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
     """Fetch multi-ticker OHLCV data along with per-ticker validation warning messages."""
-    data, issues = _fetch_multi_bundle(tickers, period, start_date=start_date, end_date=end_date)
-    return dict(data), dict(issues)
+    data, issues = _fetch_multi_bundle(
+        tickers,
+        period,
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+        auto_adjust=auto_adjust,
+        provider=provider,
+        schema_version=schema_version,
+    )
+    return {k: v.copy() for k, v in data.items()}, dict(issues)
 
 
 fetch_multi.clear = _fetch_multi_bundle.clear
@@ -328,6 +404,31 @@ fetch_multi_with_issues.clear = _fetch_multi_bundle.clear
 
 def _safe_http_url(url: object) -> str:
     return safe_external_url(url)
+
+
+def fetch_safe_provider_bytes(
+    provider: str,
+    url: Optional[str] = None,
+    *,
+    expected_content_types: Optional[tuple[str, ...]] = None,
+    transport: Optional[object] = None,
+) -> Optional[bytes]:
+    """Fetch an external provider resource via centralized HTTP policy, returning None on policy/transport failure."""
+    try:
+        response = fetch_safe(
+            provider,
+            url,
+            expected_content_types=expected_content_types,
+            transport=transport,  # type: ignore[arg-type]
+        )
+        return response.content
+    except OutboundHTTPError as exc:
+        logger.warning(
+            "Outbound HTTP request blocked or failed for provider %s: %s",
+            _safe_log_value(provider),
+            _safe_log_value(exc),
+        )
+        return None
 
 
 def _parse_publish_time(raw_content: dict, raw_item: dict) -> tuple[float, str]:
@@ -362,9 +463,7 @@ def _normalize_news_item(raw_item: dict, source_ticker: str, category: str) -> O
         publisher = str(raw_item.get("publisher") or content.get("publisher") or "Yahoo Finance").strip()
 
     raw_link = (
-        (content.get("clickThroughUrl") or {}).get("url")
-        if isinstance(content.get("clickThroughUrl"), dict)
-        else None
+        (content.get("clickThroughUrl") or {}).get("url") if isinstance(content.get("clickThroughUrl"), dict) else None
     )
     if not raw_link and isinstance(content.get("canonicalUrl"), dict):
         raw_link = content["canonicalUrl"].get("url")
@@ -386,9 +485,16 @@ def _normalize_news_item(raw_item: dict, source_ticker: str, category: str) -> O
     }
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def fetch_ticker_news(ticker: str, category: str = "Stock News", max_items: int = 8) -> List[dict]:
+@st.cache_data(ttl=600, max_entries=64, show_spinner=False)
+def fetch_ticker_news(
+    ticker: str,
+    category: str = "Stock News",
+    max_items: int = 8,
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
+) -> List[dict]:
     """Fetch and normalize Yahoo Finance news items for a single ticker."""
+    _ = (provider, schema_version)
     if not ticker:
         return []
     try:
@@ -408,9 +514,15 @@ def fetch_ticker_news(ticker: str, category: str = "Stock News", max_items: int 
     return items
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def fetch_category_news(category: str = "All Categories", limit: int = 20) -> List[dict]:
+@st.cache_data(ttl=600, max_entries=32, show_spinner=False)
+def fetch_category_news(
+    category: str = "All Categories",
+    limit: int = 20,
+    provider: str = DEFAULT_DATA_PROVIDER,
+    schema_version: str = CACHE_SCHEMA_VERSION,
+) -> List[dict]:
     """Fetch deduplicated market news for one category or across all categories."""
+    _ = (provider, schema_version)
     if category == "All Categories":
         cat_items = list(NEWS_CATEGORIES.items())
         per_ticker = 4

@@ -29,7 +29,9 @@ def test_delivery_checks_pass_and_fail_closed():
     assert auto.workflow_check({"contents": "write"}, 10)["passed"] is False
 
 
-@pytest.mark.parametrize("call", [lambda: auto.sbom_record([]), lambda: auto.health_check({}), lambda: auto.profiler_check(1.0, 0.0)])
+@pytest.mark.parametrize(
+    "call", [lambda: auto.sbom_record([]), lambda: auto.health_check({}), lambda: auto.profiler_check(1.0, 0.0)]
+)
 def test_delivery_automations_reject_unsafe(call):
     with pytest.raises(ValueError):
         call()

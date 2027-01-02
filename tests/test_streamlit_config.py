@@ -51,9 +51,7 @@ def test_streamlit_config_pinned_defaults():
 
 def test_streamlit_config_contains_no_secret_keys():
     cfg = _load_config()
-    bad_keys = [
-        key for key in _iter_keys(cfg) if any(term in key.lower() for term in FORBIDDEN_KEY_SUBSTRINGS)
-    ]
+    bad_keys = [key for key in _iter_keys(cfg) if any(term in key.lower() for term in FORBIDDEN_KEY_SUBSTRINGS)]
     assert not bad_keys, f"Unexpected secret-like keys in .streamlit/config.toml: {bad_keys}"
 
 

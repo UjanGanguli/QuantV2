@@ -81,11 +81,27 @@ def test_feature_engineering_and_regime_detection():
     feats = compute_features(raw, ma_fast=20, ma_slow=50)
 
     expected_cols = {
-        "returns", "ma_fast", "ma_slow", "ma_spread", "RSI",
-        "volatility_20d", "volatility_60d", "vol_regime_ratio",
-        "vol_z", "MACD", "MACD_signal", "MACD_hist",
-        "BB_upper", "BB_lower", "BB_width", "BB_pctB",
-        "ATR", "ATR_pct", "rolling_sharpe", "return_skew", "adv_20d",
+        "returns",
+        "ma_fast",
+        "ma_slow",
+        "ma_spread",
+        "RSI",
+        "volatility_20d",
+        "volatility_60d",
+        "vol_regime_ratio",
+        "vol_z",
+        "MACD",
+        "MACD_signal",
+        "MACD_hist",
+        "BB_upper",
+        "BB_lower",
+        "BB_width",
+        "BB_pctB",
+        "ATR",
+        "ATR_pct",
+        "rolling_sharpe",
+        "return_skew",
+        "adv_20d",
     }
     assert expected_cols.issubset(set(feats.columns))
     assert not feats.isna().any().any()
@@ -114,12 +130,20 @@ def test_generate_signals_respects_weights_and_gates():
 def test_execution_cost_uses_actual_price_for_adv_value():
     # Higher share price -> larger ADV rupee value -> lower participation -> lower impact
     low_price_cost = estimate_execution_cost(
-        trade_value=100_000.0, adv=1_000_000.0, atr_pct=2.0,
-        base_slippage_bps=5, commission_bps=10, price=10.0,
+        trade_value=100_000.0,
+        adv=1_000_000.0,
+        atr_pct=2.0,
+        base_slippage_bps=5,
+        commission_bps=10,
+        price=10.0,
     )
     high_price_cost = estimate_execution_cost(
-        trade_value=100_000.0, adv=1_000_000.0, atr_pct=2.0,
-        base_slippage_bps=5, commission_bps=10, price=2000.0,
+        trade_value=100_000.0,
+        adv=1_000_000.0,
+        atr_pct=2.0,
+        base_slippage_bps=5,
+        commission_bps=10,
+        price=2000.0,
     )
     assert low_price_cost > high_price_cost
     assert estimate_execution_cost(0.0, 1_000_000.0, 2.0, price=100.0) == 0.0
@@ -127,15 +151,23 @@ def test_execution_cost_uses_actual_price_for_adv_value():
 
 def test_position_sizing_bounds():
     shares = compute_position_size(
-        capital=100_000.0, price=500.0, current_vol=0.20,
-        target_vol=0.15, max_position_pct=0.8, signal_strength=1.0,
+        capital=100_000.0,
+        price=500.0,
+        current_vol=0.20,
+        target_vol=0.15,
+        max_position_pct=0.8,
+        signal_strength=1.0,
     )
     # 0.15 / 0.20 = 0.75 <= 0.80 -> 75,000 / 500 = 150 shares
     assert shares == pytest.approx(150.0)
 
     capped = compute_position_size(
-        capital=100_000.0, price=500.0, current_vol=0.05,
-        target_vol=0.15, max_position_pct=0.5, signal_strength=1.0,
+        capital=100_000.0,
+        price=500.0,
+        current_vol=0.05,
+        target_vol=0.15,
+        max_position_pct=0.5,
+        signal_strength=1.0,
     )
     assert capped == pytest.approx(100.0)
     assert compute_position_size(100_000.0, 500.0, 0.0) == 0.0
@@ -239,15 +271,20 @@ def test_walk_forward_and_factor_correlations():
 def test_cross_sectional_pipeline():
     tickers = list(STOCK_UNIVERSE.keys())[:8]
     universe = {
-        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=100 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=100 + idx) for idx, t in enumerate(tickers)
     }
 
     preprocessed = preprocess_universe(universe, min_bars=60)
     rank_df = rank_universe_cross_sectional(
-        universe, top_n=3, ma_fast=20, ma_slow=50,
-        weights=(1.0, 1.0, 1.0), quality_filter=True, regime_aware=True,
-        standardize_cross_sectional=True, preprocessed_universe=preprocessed,
+        universe,
+        top_n=3,
+        ma_fast=20,
+        ma_slow=50,
+        weights=(1.0, 1.0, 1.0),
+        quality_filter=True,
+        regime_aware=True,
+        standardize_cross_sectional=True,
+        preprocessed_universe=preprocessed,
     )
     assert len(rank_df) == len(tickers)
     assert rank_df["rank"].tolist() == list(range(1, len(tickers) + 1))
@@ -327,10 +364,20 @@ def test_run_walk_forward_zero_trade_fallback():
 def test_nse_statutory_costs_and_stop_exits_and_t_plus_1():
     base_cost = estimate_execution_cost(100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0)
     nse_buy = estimate_execution_cost(
-        100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0, include_nse_charges=True, side="BUY",
+        100_000.0,
+        adv=1_000_000.0,
+        atr_pct=1.5,
+        price=500.0,
+        include_nse_charges=True,
+        side="BUY",
     )
     nse_sell = estimate_execution_cost(
-        100_000.0, adv=1_000_000.0, atr_pct=1.5, price=500.0, include_nse_charges=True, side="SELL",
+        100_000.0,
+        adv=1_000_000.0,
+        atr_pct=1.5,
+        price=500.0,
+        include_nse_charges=True,
+        side="SELL",
     )
     assert nse_buy > nse_sell > base_cost
 
@@ -382,8 +429,7 @@ def test_sector_caps_rank_buffer_and_min_hold_days():
 
     tickers = list(STOCK_UNIVERSE.keys())[:10]
     universe = {
-        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 4), seed=200 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 4), seed=200 + idx) for idx, t in enumerate(tickers)
     }
     ls_no_buf = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=15, rank_buffer=0)
     ls_buf = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=15, rank_buffer=3)
@@ -404,8 +450,12 @@ def test_wilder_rsi_integer_shares_and_intraday_low_stop():
     assert not np.allclose(wilder["RSI"].values, sma["RSI"].values)
 
     shares_int = compute_position_size(
-        capital=100_000.0, price=333.0, current_vol=0.20,
-        target_vol=0.15, max_position_pct=1.0, signal_strength=1.0,
+        capital=100_000.0,
+        price=333.0,
+        current_vol=0.20,
+        target_vol=0.15,
+        max_position_pct=1.0,
+        signal_strength=1.0,
         integer_shares=True,
     )
     assert shares_int == float(int(shares_int))
@@ -441,8 +491,7 @@ def test_var_cvar_metrics_and_portfolio_vol_targeting_and_wilder_universe():
 
     tickers = list(STOCK_UNIVERSE.keys())[:6]
     universe = {
-        t: make_synthetic_ohlcv(n_days=260, drift=0.0004, vol=0.028, seed=300 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0004, vol=0.028, seed=300 + idx) for idx, t in enumerate(tickers)
     }
 
     p_wilder = preprocess_universe(universe, min_bars=60, use_wilder_rsi=True)
@@ -451,12 +500,23 @@ def test_var_cvar_metrics_and_portfolio_vol_targeting_and_wilder_universe():
     assert not np.allclose(p_wilder[sample_t]["RSI"].values, p_sma[sample_t]["RSI"].values)
 
     bt_unscaled = run_portfolio_backtest(
-        universe, top_n=3, method="equal_weight", rebalance_freq=20,
-        preprocessed_universe=p_wilder, target_vol=None, regime_scale=False,
+        universe,
+        top_n=3,
+        method="equal_weight",
+        rebalance_freq=20,
+        preprocessed_universe=p_wilder,
+        target_vol=None,
+        regime_scale=False,
     )
     bt_targeted = run_portfolio_backtest(
-        universe, top_n=3, method="equal_weight", rebalance_freq=20,
-        preprocessed_universe=p_wilder, target_vol=0.10, max_leverage=1.0, regime_scale=True,
+        universe,
+        top_n=3,
+        method="equal_weight",
+        rebalance_freq=20,
+        preprocessed_universe=p_wilder,
+        target_vol=0.10,
+        max_leverage=1.0,
+        regime_scale=True,
     )
     assert bt_targeted["avg_exposure_pct"] < bt_unscaled["avg_exposure_pct"]
     assert bt_targeted["metrics"]["Ann. Volatility (%)"] <= bt_unscaled["metrics"]["Ann. Volatility (%)"]
@@ -466,8 +526,7 @@ def test_var_cvar_metrics_and_portfolio_vol_targeting_and_wilder_universe():
 def test_portfolio_rank_hysteresis_and_walk_forward_min_trades():
     tickers = list(STOCK_UNIVERSE.keys())[:8]
     universe = {
-        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 3), seed=500 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0002 * (idx - 3), seed=500 + idx) for idx, t in enumerate(tickers)
     }
     bt_no_buf = run_portfolio_backtest(universe, top_n=3, method="equal_weight", rebalance_freq=15, rank_buffer=0)
     bt_buf = run_portfolio_backtest(universe, top_n=3, method="equal_weight", rebalance_freq=15, rank_buffer=3)
@@ -486,8 +545,7 @@ def test_portfolio_rank_hysteresis_and_walk_forward_min_trades():
 def test_long_short_backtest_returns_full_risk_metrics():
     tickers = list(STOCK_UNIVERSE.keys())[:8]
     universe = {
-        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=610 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=260, drift=0.0003 * (idx - 3), seed=610 + idx) for idx, t in enumerate(tickers)
     }
     ls = run_long_short_backtest(universe, top_n=3, bottom_n=3, rebalance_freq=20)
     assert "metrics" in ls
@@ -539,8 +597,7 @@ def test_top_drawdowns_wf_objectives_and_portfolio_next_open_nse():
 
     tickers = list(STOCK_UNIVERSE.keys())[:5]
     universe = {
-        t: make_synthetic_ohlcv(n_days=220, drift=0.0003 * (idx + 1), seed=810 + idx)
-        for idx, t in enumerate(tickers)
+        t: make_synthetic_ohlcv(n_days=220, drift=0.0003 * (idx + 1), seed=810 + idx) for idx, t in enumerate(tickers)
     }
     bt_close = run_portfolio_backtest(
         universe,
@@ -605,8 +662,3 @@ def test_preprocess_universe_skips_empty_price_history_and_keeps_valid_stocks(em
     assert "EMPTY.NS" not in processed
     assert "RELIANCE.NS" in processed
     assert not processed["RELIANCE.NS"].empty
-
-
-
-
-

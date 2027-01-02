@@ -10,7 +10,6 @@ execution cost modeling, event-driven and cross-sectional backtesting,
 walk-forward validation, and statistical significance testing.
 """
 
-import logging
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional
 
@@ -19,7 +18,23 @@ import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
 
-logger = logging.getLogger(__name__)
+from quantv2.core.liquidity_capacity import (
+    apply_participation_cap,
+    compute_rolling_median_traded_value,
+    estimate_days_to_trade,
+)
+from quantv2.core.log_safety import get_safe_logger, safe_log_value
+from quantv2.core.workload_limits import validate_series_rows, validate_ticker_count
+from quantv2.data.trading_calendar import (
+    NSE_CALENDAR,
+    ExchangeCalendar,
+    audit_price_dates,
+    count_trading_sessions,
+    resolve_rebalance_date,
+    sessions_per_year_for_range,
+)
+
+logger = get_safe_logger(__name__)
 
 
 # ------------------------------------------------------------------
@@ -461,6 +476,9 @@ class BacktestConfig:
     min_hold_days: int = 0
     integer_shares: bool = False
     check_intraday_stops: bool = True
+    calendar: Optional[ExchangeCalendar] = None
+    max_participation_rate: Optional[float] = None
+    liquidity_lookback: int = 20
 
 
 def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
@@ -468,6 +486,7 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     Run single-asset event-driven backtest with vol-targeted sizing,
     realistic execution costs, stop-loss controls, and next-bar execution.
     """
+    validate_series_rows(df)
     capital = float(config.initial_capital)
     position = 0.0
     entry_price = 0.0
@@ -494,6 +513,11 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     atr_arr = df["ATR"].values if "ATR" in df.columns else (df["ATR_pct"].values / 100.0 * close_arr)
     atr_pct_arr = df["ATR_pct"].values
     adv_arr = df["adv_20d"].values
+    median_tv_series = compute_rolling_median_traded_value(df, window=config.liquidity_lookback)
+    median_tv_arr = median_tv_series.values if len(median_tv_series) == len(df) else np.zeros(len(df))
+    clipped_trade_count = 0
+    liquidity_records: List[dict] = []
+    liquidity_blocked_reason = ""
     signal_strength_arr = (
         df["signal_strength"].values if "signal_strength" in df.columns else signal_arr.astype(float)
     )
@@ -512,6 +536,7 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
 
     def _execute_buy(bar_idx: int, fill_price: float, bar_vol: float, sig_strength: float, regime: str) -> None:
         nonlocal capital, position, entry_price, entry_atr, peak_price, entry_date, entry_bar_idx, total_costs
+        nonlocal clipped_trade_count, liquidity_blocked_reason
         if capital <= 0 or fill_price <= 0:
             return
         if config.use_vol_sizing:
@@ -531,6 +556,55 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             return
 
         trade_value = qty * fill_price
+        med_tv = float(median_tv_arr[bar_idx]) if bar_idx < len(median_tv_arr) else 0.0
+        buy_clipped = False
+        buy_participation = 0.0
+        buy_est_days = 1.0
+        buy_unfilled = 0.0
+
+        if config.max_participation_rate is not None:
+            cap_res = apply_participation_cap(
+                {"ASSET": trade_value},
+                {"ASSET": med_tv},
+                config.max_participation_rate,
+            )
+            if cap_res["blocked"]:
+                liquidity_blocked_reason = cap_res["blocked_reason"]
+                clipped_trade_count += 1
+                liquidity_records.append({
+                    "date": dates[bar_idx],
+                    "type": "BUY",
+                    "requested_value": round(trade_value, 2),
+                    "filled_value": 0.0,
+                    "unfilled_value": round(trade_value, 2),
+                    "participation_pct": 0.0,
+                    "clipped": True,
+                    "est_days": float("inf"),
+                })
+                return
+            buy_clipped = bool(cap_res["clipped_by_name"].get("ASSET", False))
+            buy_participation = float(cap_res["participation_by_name"].get("ASSET", 0.0))
+            buy_est_days = float(cap_res["days_to_trade"].get("ASSET", 1.0))
+            buy_unfilled = float(cap_res["unfilled_remainder"].get("ASSET", 0.0))
+            if buy_clipped:
+                clipped_trade_count += 1
+                capped_val = float(cap_res["filled_orders"].get("ASSET", 0.0))
+                qty = np.floor(capped_val / fill_price) if config.integer_shares else (capped_val / fill_price)
+                if qty <= 0:
+                    return
+                trade_value = qty * fill_price
+            liquidity_records.append({
+                "date": dates[bar_idx],
+                "type": "BUY",
+                "requested_value": round(trade_value + buy_unfilled, 2),
+                "filled_value": round(trade_value, 2),
+                "unfilled_value": round(buy_unfilled, 2),
+                "participation_pct": round(buy_participation, 2),
+                "clipped": buy_clipped,
+                "est_days": round(buy_est_days, 2) if np.isfinite(buy_est_days) else float("inf"),
+            })
+        else:
+            buy_participation = (trade_value / med_tv * 100.0) if med_tv > 0 else 0.0
         cost = estimate_execution_cost(
             trade_value,
             float(adv_arr[bar_idx]),
@@ -578,6 +652,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             "cost": round(cost, 2),
             "regime": regime,
             "reason": "SIGNAL",
+            "clipped": buy_clipped,
+            "participation_pct": round(buy_participation, 2),
+            "est_days_to_trade": round(buy_est_days, 2) if np.isfinite(buy_est_days) else float("inf"),
         })
         signals_log.append({"date": dates[bar_idx], "action": "BUY", "price": fill_price})
 
@@ -600,7 +677,22 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         total_costs += cost
 
         pnl_pct = (fill_price / entry_price - 1.0) * 100.0 if entry_price > 0 else 0.0
+        if entry_date is not None and config.calendar is not None:
+            hold_days, _ = count_trading_sessions(
+                entry_date, dates[bar_idx], available_dates=dates, calendar=config.calendar
+            )
+        else:
+            hold_days = (bar_idx - entry_bar_idx) if entry_bar_idx >= 0 else 0
         hold_days = (dates[bar_idx] - entry_date).days if entry_date else 0
+        med_tv_sell = float(median_tv_arr[bar_idx]) if bar_idx < len(median_tv_arr) else 0.0
+        sell_participation = (trade_value / med_tv_sell * 100.0) if med_tv_sell > 0 else 0.0
+        sell_est_days = estimate_days_to_trade(trade_value, med_tv_sell, config.max_participation_rate)
+        sell_clipped = bool(
+            config.max_participation_rate is not None
+            and config.max_participation_rate > 0
+            and med_tv_sell > 0
+            and trade_value > med_tv_sell * config.max_participation_rate + 1e-9
+        )
 
         trades.append({
             "date": dates[bar_idx],
@@ -612,6 +704,9 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
             "hold_days": hold_days,
             "regime": regime,
             "reason": reason,
+            "clipped": sell_clipped,
+            "participation_pct": round(sell_participation, 2),
+            "est_days_to_trade": round(sell_est_days, 2) if np.isfinite(sell_est_days) else float("inf"),
         })
         signals_log.append({"date": dates[bar_idx], "action": "SELL", "price": fill_price})
         position = 0.0
@@ -717,6 +812,22 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     daily_turnover = position_series.diff().abs()
     avg_turnover = float(daily_turnover.mean() / config.initial_capital) if config.initial_capital > 0 else 0.0
 
+    cal = config.calendar
+    calendar_warnings: List[str] = []
+    calendar_fallback = False
+    sessions_per_year = 252.0
+    if cal is not None:
+        audit = audit_price_dates(dates, cal)
+        calendar_warnings = list(audit.warnings)
+        calendar_fallback = audit.used_fallback
+        sessions_per_year, _ = sessions_per_year_for_range(equity_series.index, cal)
+    if config.max_participation_rate is None:
+        liquidity_mode = "uncapped"
+    elif config.max_participation_rate <= 0:
+        liquidity_mode = "blocked"
+    else:
+        liquidity_mode = "capped"
+
     return {
         "equity": equity_series,
         "trades": trades,
@@ -724,6 +835,14 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
         "final_capital": equity_curve[-1] if equity_curve else config.initial_capital,
         "total_costs": total_costs,
         "avg_daily_turnover": avg_turnover,
+        "calendar_warnings": calendar_warnings,
+        "calendar_fallback": calendar_fallback,
+        "sessions_per_year": sessions_per_year,
+        "liquidity_mode": liquidity_mode,
+        "participation_rate": config.max_participation_rate,
+        "clipped_trade_count": clipped_trade_count,
+        "liquidity_records": liquidity_records,
+        "liquidity_blocked_reason": liquidity_blocked_reason,
     }
 
 
@@ -1031,7 +1150,11 @@ def preprocess_universe(
             )
             processed[ticker] = sig_df
         except Exception as exc:
-            logger.warning("Skipping %s during universe preprocessing: %s", ticker, exc)
+            logger.warning(
+                "Skipping %s during universe preprocessing: %s",
+                safe_log_value(ticker),
+                safe_log_value(exc),
+            )
             continue
     return processed
 
@@ -1087,7 +1210,11 @@ def rank_universe_cross_sectional(
                 "return_20d": round(float(raw_df["Close"].pct_change(20).iloc[-1]) * 100, 2),
             })
         except Exception as exc:
-            logger.warning("Skipping %s during cross-sectional ranking: %s", ticker, exc)
+            logger.warning(
+                "Skipping %s during cross-sectional ranking: %s",
+                safe_log_value(ticker),
+                safe_log_value(exc),
+            )
             continue
 
     if not rankings:
@@ -1278,6 +1405,8 @@ def compute_metrics(
     initial_capital: float = 100000.0,
     benchmark_returns: Optional[pd.Series] = None,
     risk_free_rate: float = 0.0,
+    trading_days_per_year: Optional[float] = None,
+    calendar: Optional[ExchangeCalendar] = None,
 ) -> dict:
     """Compute return, risk, drawdown, and benchmark-relative analytics.
 
@@ -1292,18 +1421,25 @@ def compute_metrics(
     if len(returns) < 2:
         return {}
 
-    daily_rf = risk_free_rate / 252.0
+    if trading_days_per_year is not None and trading_days_per_year > 0:
+        ann_days = float(trading_days_per_year)
+    elif calendar is not None:
+        ann_days, _ = sessions_per_year_for_range(equity.index, calendar)
+    else:
+        ann_days = 252.0
+
+    daily_rf = risk_free_rate / ann_days
     excess_returns = returns - daily_rf
 
     total_ret = equity.iloc[-1] / equity.iloc[0] - 1.0
-    n_years = len(returns) / 252.0
+    n_years = len(returns) / ann_days
     cagr = (1.0 + total_ret) ** (1.0 / max(n_years, 0.01)) - 1.0
 
-    sharpe = np.sqrt(252) * excess_returns.mean() / returns.std() if returns.std() > 0 else 0.0
+    sharpe = np.sqrt(ann_days) * excess_returns.mean() / returns.std() if returns.std() > 0 else 0.0
 
     downside = excess_returns[excess_returns < 0]
     sortino_denom = downside.std() if len(downside) > 0 else returns.std()
-    sortino = np.sqrt(252) * excess_returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
+    sortino = np.sqrt(ann_days) * excess_returns.mean() / sortino_denom if sortino_denom > 0 else 0.0
 
     drawdown = equity / equity.cummax() - 1.0
     max_dd = drawdown.min()
@@ -1338,7 +1474,7 @@ def compute_metrics(
     tail_losses = returns[returns <= var_95]
     cvar_95 = float(tail_losses.mean()) if len(tail_losses) > 0 else var_95
 
-    ann_vol = returns.std() * np.sqrt(252)
+    ann_vol = returns.std() * np.sqrt(ann_days)
 
     metrics = {
         "Total Return (%)": round(float(total_ret * 100), 2),
@@ -1366,11 +1502,11 @@ def compute_metrics(
             alpha = (
                 (aligned["strategy"].mean() - daily_rf)
                 - beta * (aligned["benchmark"].mean() - daily_rf)
-            ) * 252
+            ) * ann_days
 
             active_returns = aligned["strategy"] - aligned["benchmark"]
-            tracking_error = active_returns.std() * np.sqrt(252)
-            info_ratio = (active_returns.mean() * 252) / tracking_error if tracking_error > 0 else 0.0
+            tracking_error = active_returns.std() * np.sqrt(ann_days)
+            info_ratio = (active_returns.mean() * ann_days) / tracking_error if tracking_error > 0 else 0.0
 
             metrics["Beta"] = round(float(beta), 2)
             metrics["Alpha (ann.)"] = round(float(alpha * 100), 2)
@@ -1811,12 +1947,20 @@ def run_portfolio_backtest(
     rank_buffer: int = 0,
     execution_timing: str = "close",
     include_nse_charges: bool = False,
+    calendar: Optional[ExchangeCalendar] = None,
+    scheduled_rebalance_dates: Optional[List[object]] = None,
+    max_participation_rate: Optional[float] = None,
+    liquidity_lookback: int = 20,
 ) -> dict:
     """
     Historical cross-sectional long-only portfolio backtest supporting
     `equal_weight`, `inverse_vol`, `signal_weighted`, `min_variance`, and `risk_parity`,
     with optional portfolio volatility targeting and universe regime exposure scaling.
     """
+    if universe_data:
+        validate_ticker_count(list(universe_data.keys()), context="portfolio backtest")
+        for sym, frame in universe_data.items():
+            validate_series_rows(frame, ticker=sym)
     processed = (
         preprocessed_universe
         if preprocessed_universe is not None
@@ -1842,10 +1986,54 @@ def run_portfolio_backtest(
     port_dates = []
     prev_weights: Dict[str, float] = {}
     rebalance_log = []
+    rebalance_shifts = []
     exposures = []
     regime_multipliers = {"bull": 1.0, "neutral": 0.75, "bear": 0.45}
+    rolling_tv = {t: compute_rolling_median_traded_value(df, window=liquidity_lookback) for t, df in processed.items()}
+    pending_orders: Dict[str, float] = {}
+    clipped_trade_count = 0
+    latest_participation: Dict[str, float] = {}
+    latest_days_to_trade: Dict[str, float] = {}
+    liquidity_blocked_reason = ""
 
-    for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq):
+    active_cal = calendar
+    calendar_warnings: List[str] = []
+    calendar_fallback = False
+    if active_cal is not None:
+        audit = audit_price_dates(ref_dates, active_cal)
+        calendar_warnings = list(audit.warnings)
+        calendar_fallback = audit.used_fallback
+
+    if scheduled_rebalance_dates:
+        cal_for_res = active_cal or NSE_CALENDAR
+        date_to_pos = {d.date(): idx for idx, d in enumerate(ref_dates)}
+        rebal_windows: List[tuple[int, int]] = []
+        resolved_indices: List[int] = []
+        for req in scheduled_rebalance_dates:
+            res = resolve_rebalance_date(req, available_dates=ref_dates, calendar=cal_for_res)
+            if res.used_fallback:
+                calendar_fallback = True
+            if res.resolved_date is not None and res.resolved_date in date_to_pos:
+                pos = date_to_pos[res.resolved_date]
+                if pos < len(ref_dates) - 1:
+                    resolved_indices.append(pos)
+                    if res.shifted:
+                        rebalance_shifts.append({
+                            "requested": res.requested_date.isoformat(),
+                            "resolved": res.resolved_date.isoformat(),
+                            "reason": res.shift_reason,
+                        })
+        resolved_indices = sorted(set(resolved_indices))
+        for k, pos in enumerate(resolved_indices):
+            next_pos = resolved_indices[k + 1] if k + 1 < len(resolved_indices) else len(ref_dates) - 1
+            rebal_windows.append((pos, next_pos))
+    else:
+        rebal_windows = [
+            (i, min(i + rebalance_freq, len(ref_dates) - 1))
+            for i in range(0, len(ref_dates) - rebalance_freq, rebalance_freq)
+        ]
+
+    for i, window_end in rebal_windows:
         rebal_date = ref_dates[i]
 
         rows = []
@@ -1911,9 +2099,38 @@ def run_portfolio_backtest(
         exposure = max(0.0, min(max_leverage, vol_scale * reg_mult))
         exposures.append(exposure)
         scaled_w = {t: w * exposure for t, w in w_map.items()}
-        target_sum = sum(scaled_w.values())
 
-        all_tickers = set(prev_weights) | set(scaled_w)
+        all_tickers = set(prev_weights) | set(scaled_w) | set(pending_orders)
+        desired_orders = {
+            t: (scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) * float(initial_capital)
+            for t in all_tickers
+        }
+        med_tv_map = {
+            t: float(rolling_tv[t].loc[rebal_date]) if t in rolling_tv and rebal_date in rolling_tv[t].index else 0.0
+            for t in all_tickers
+        }
+        cap_res = apply_participation_cap(
+            desired_orders,
+            med_tv_map,
+            max_participation_rate,
+            carry_forward=pending_orders,
+        )
+        pending_orders = dict(cap_res["unfilled_remainder"])
+        clipped_trade_count += int(cap_res["clipped_count"])
+        latest_participation = dict(cap_res["participation_by_name"])
+        latest_days_to_trade = dict(cap_res["days_to_trade"])
+        if cap_res["blocked"]:
+            liquidity_blocked_reason = cap_res["blocked_reason"]
+
+        if max_participation_rate is not None:
+            actual_w = {}
+            for t in all_tickers:
+                new_w = prev_weights.get(t, 0.0) + float(cap_res["filled_orders"].get(t, 0.0)) / float(initial_capital)
+                if abs(new_w) > 1e-9:
+                    actual_w[t] = max(0.0, new_w)
+            scaled_w = actual_w
+
+        target_sum = sum(scaled_w.values())
         buy_turn = sum(max(0.0, scaled_w.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
         sell_turn = sum(max(0.0, prev_weights.get(t, 0.0) - scaled_w.get(t, 0.0)) for t in all_tickers)
         turnover = 0.5 * (buy_turn + sell_turn)
@@ -1936,7 +2153,7 @@ def run_portfolio_backtest(
             "turnover_pct": round(turnover * 100.0, 1),
         })
 
-        for day_offset, j in enumerate(range(i, min(i + rebalance_freq, len(ref_dates) - 1))):
+        for day_offset, j in enumerate(range(i, window_end)):
             d0 = ref_dates[j]
             d1 = ref_dates[j + 1]
             day_ret = 0.0
@@ -1963,16 +2180,38 @@ def run_portfolio_backtest(
 
     ret_series = pd.Series(port_returns, index=port_dates, name="Portfolio Returns")
     equity = initial_capital * (1.0 + ret_series).cumprod()
-    metrics = compute_metrics(equity, initial_capital=initial_capital, risk_free_rate=risk_free_rate)
+    metrics = compute_metrics(
+        equity,
+        initial_capital=initial_capital,
+        risk_free_rate=risk_free_rate,
+        calendar=active_cal,
+    )
+
+    if max_participation_rate is None:
+        liquidity_mode = "uncapped"
+    elif max_participation_rate <= 0:
+        liquidity_mode = "blocked"
+    else:
+        liquidity_mode = "capped"
 
     return {
         "equity": equity,
         "returns": ret_series,
         "metrics": metrics,
         "rebalance_log": rebalance_log,
+        "rebalance_shifts": rebalance_shifts,
+        "calendar_warnings": calendar_warnings,
+        "calendar_fallback": calendar_fallback,
         "method": method,
         "n_rebalances": len(rebalance_log),
         "avg_turnover_pct": round(float(np.mean([r["turnover_pct"] for r in rebalance_log])), 1),
         "avg_exposure_pct": round(float(np.mean(exposures) * 100.0), 1) if exposures else 100.0,
+        "liquidity_mode": liquidity_mode,
+        "participation_rate": max_participation_rate,
+        "clipped_trade_count": clipped_trade_count,
+        "participation_by_name": latest_participation,
+        "days_to_trade": latest_days_to_trade,
+        "unfilled_remainders": pending_orders,
+        "liquidity_blocked_reason": liquidity_blocked_reason,
     }
 

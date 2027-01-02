@@ -3,7 +3,6 @@
 
 """Offline tests for views.helpers."""
 
-
 import re
 from pathlib import Path
 
@@ -11,14 +10,14 @@ import pytest
 
 from quantv2.ui.views.helpers import (
     FACTOR_TOOLTIPS,
-MIN_TRADING_DAYS_WARNING,
-  contrast_ratio,
+    MIN_TRADING_DAYS_WARNING,
+    contrast_ratio,
     count_active_holdings,
     empty_filter_guidance,
     get_print_friendly_css,
     render_accessible_image,
     render_metric_card,
-short_window_warning,
+    short_window_warning,
 )
 
 
@@ -78,6 +77,8 @@ def test_short_window_warning_flags_short_windows_with_day_count(trading_days):
 @pytest.mark.parametrize("trading_days", [MIN_TRADING_DAYS_WARNING, 21, 60, 252])
 def test_short_window_warning_returns_none_for_normal_windows(trading_days):
     assert short_window_warning(trading_days) is None
+
+
 def test_factor_tooltips_provide_concise_definitions():
     expected_keys = {"momentum", "mean_reversion", "volume", "signal_score"}
     assert set(FACTOR_TOOLTIPS.keys()) == expected_keys
@@ -85,6 +86,8 @@ def test_factor_tooltips_provide_concise_definitions():
         cleaned = text.strip()
         assert cleaned, f"Empty tooltip for {key}"
         assert cleaned.endswith(".")
+
+
 def test_get_print_friendly_css_disabled_and_enabled():
     assert get_print_friendly_css(False) == ""
     css = get_print_friendly_css(True)
@@ -149,8 +152,6 @@ def test_repo_images_have_alt_text():
         ("#6d28d9", "#f3f4f6"),
     ],
 )
-
-
 def test_metric_card_colors_meet_wcag_aa_contrast(fg, bg):
     assert contrast_ratio(fg, bg) >= 4.5
 
@@ -234,6 +235,8 @@ def test_dataframe_to_safe_csv_bytes_preserves_numbers_and_guards_text():
     assert "TCS.NS" in csv_text
     assert "-12.5" in csv_text
     assert "'-12.5" not in csv_text
+
+
 def test_format_data_freshness_present_and_missing():
     from datetime import datetime, timezone
 
@@ -256,4 +259,3 @@ def test_format_data_freshness_present_and_missing():
     assert format_data_freshness(None) == "Data freshness: unavailable"
     assert format_data_freshness(pd.DataFrame()) == "Data freshness: unavailable"
     assert format_data_freshness({}) == "Data freshness: unavailable"
-

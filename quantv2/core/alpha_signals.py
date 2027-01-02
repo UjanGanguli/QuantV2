@@ -47,9 +47,7 @@ def residual_momentum(asset: Sequence[float], factors: Sequence[float]) -> float
     variance = _std(x) ** 2
     if variance == 0:
         raise ValueError("factors must vary")
-    beta = sum((a - _mean(y)) * (b - _mean(x)) for a, b in zip(y, x)) / (
-        len(y) * variance
-    )
+    beta = sum((a - _mean(y)) * (b - _mean(x)) for a, b in zip(y, x)) / (len(y) * variance)
     residuals = [a - beta * b for a, b in zip(y, x)]
     scale = _std(residuals) or 1.0
     return _clamp(_mean(residuals) / scale)
