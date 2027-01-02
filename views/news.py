@@ -30,19 +30,53 @@ _POSITIVE_TERMS = {
     "rally", "rallies", "surge", "surges", "gain", "gains", "beat", "beats",
     "upgrade", "upgrades", "record", "growth", "profit", "profits", "bullish",
     "strong", "outperform", "boom", "rebound", "inflows", "jump", "jumps",
+    "dividend", "buyback", "expansion", "approval",
 }
 _NEGATIVE_TERMS = {
     "fall", "falls", "drop", "drops", "slump", "slumps", "loss", "losses",
     "cut", "cuts", "downgrade", "downgrades", "crisis", "warn", "warns",
     "decline", "declines", "bearish", "weak", "crash", "outflows", "risk",
+    "penalty", "default", "probe", "layoff", "slowdown",
+}
+
+
+# Ambiguous terms require directional market-related phrasing rather than a
+# bare word match (e.g. court order, page margin, or Miss India).
+_POSITIVE_CONTEXT_TERMS = {
+    "order": re.compile(
+        r"\b(?:(?:wins?|won|secures?|secured|bags?|bagged|lands?|landed)\s+"
+        r"(?:(?:a|an|the|new|major|large|export|contract|firm)\s+){0,4}orders?"
+        r"|order\s+book\s+(?:grows?|expands?|improves?))\b"
+    ),
+    "margin": re.compile(
+        r"\b(?:margins?\s+(?:improves?|improved|expands?|expanded|widens?|widened)"
+        r"|(?:improving|expanding|widening)\s+(?:(?:operating|profit|gross|net)\s+)?margins?)\b"
+    ),
+}
+_NEGATIVE_CONTEXT_TERMS = {
+    "miss": re.compile(
+        r"\b(?:earnings|revenue|sales|profit|profits|eps|results)\s+"
+        r"(?:(?:estimates?|targets?|expectations?)\s+)?(?:miss|misses|missed)\b"
+    ),
 }
 
 
 def classify_headline_tone(title: str, summary: str = "") -> str:
     """Classify headline tone as Positive, Negative, or Neutral using financial keywords."""
-    tokens = set(re.findall(r"[a-z]+", f"{title} {summary}".lower()))
-    pos_hits = len(tokens & _POSITIVE_TERMS)
-    neg_hits = len(tokens & _NEGATIVE_TERMS)
+    text = f"{title} {summary}".lower()
+    tokens = set(re.findall(r"[a-z]+", text))
+    pos_matches = tokens & _POSITIVE_TERMS
+    neg_matches = tokens & _NEGATIVE_TERMS
+    # Match title and summary separately so phrases cannot span fields.
+    fields = (title.lower(), summary.lower())
+    pos_matches.update(term for term, pattern in _POSITIVE_CONTEXT_TERMS.items() if any(
+        pattern.search(field) for field in fields
+    ))
+    neg_matches.update(term for term, pattern in _NEGATIVE_CONTEXT_TERMS.items() if any(
+        pattern.search(field) for field in fields
+    ))
+    pos_hits = len(pos_matches)
+    neg_hits = len(neg_matches)
     if pos_hits > neg_hits:
         return "Positive"
     if neg_hits > pos_hits:
