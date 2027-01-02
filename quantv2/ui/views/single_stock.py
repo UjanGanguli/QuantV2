@@ -11,30 +11,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from charts import (
-    plot_candlestick_with_signals,
-    plot_cost_sensitivity,
-    plot_drawdown,
-    plot_equity_curve,
-    plot_factor_correlation_matrix,
-    plot_factor_heatmap,
-    plot_mc_cone,
-    plot_monthly_returns,
-    plot_regime_timeline,
-    plot_rolling_factor_correlations,
-    plot_rolling_risk,
-    plot_sharpe_bootstrap,
-    plot_walk_forward_equity,
-    plot_walk_forward_results,
-)
-from data_layer import (
-    SECTOR_TO_NEWS_CATEGORY,
-    fetch_category_news,
-    fetch_data,
-    fetch_ticker_news,
-    validate_ohlcv_bars,
-)
-from quant_engine import (
+from quantv2.core.quant_engine import (
     BENCHMARK_TICKER,
     STOCK_SECTORS,
     STOCK_UNIVERSE,
@@ -52,7 +29,30 @@ from quant_engine import (
     run_backtest,
     run_walk_forward,
 )
-from views.helpers import (
+from quantv2.data.data_layer import (
+    SECTOR_TO_NEWS_CATEGORY,
+    fetch_category_news,
+    fetch_data,
+    fetch_ticker_news,
+    validate_ohlcv_bars,
+)
+from quantv2.ui.charts import (
+    plot_candlestick_with_signals,
+    plot_cost_sensitivity,
+    plot_drawdown,
+    plot_equity_curve,
+    plot_factor_correlation_matrix,
+    plot_factor_heatmap,
+    plot_mc_cone,
+    plot_monthly_returns,
+    plot_regime_timeline,
+    plot_rolling_factor_correlations,
+    plot_rolling_risk,
+    plot_sharpe_bootstrap,
+    plot_walk_forward_equity,
+    plot_walk_forward_results,
+)
+from quantv2.ui.views.helpers import (
     FACTOR_TOOLTIPS,
     dataframe_to_safe_csv_bytes,
     format_data_freshness,
@@ -60,7 +60,7 @@ from views.helpers import (
     safe_filename,
     short_window_warning,
 )
-from views.news import render_news_cards
+from quantv2.ui.views.news import render_news_cards
 
 
 def build_copy_summary_script(summary_text: str) -> str:

@@ -9,8 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from views.helpers import safe_filename
-from views.news import render_news_cards
+from quantv2.ui.views.helpers import safe_filename
+from quantv2.ui.views.news import render_news_cards
 
 
 @pytest.mark.parametrize(
@@ -121,7 +121,7 @@ def test_invalid_max_length_raises_value_error():
 
 def test_all_streamlit_download_buttons_use_safe_filename():
     repo_root = Path(__file__).resolve().parent.parent
-    targets = [repo_root / "app.py", *sorted((repo_root / "views").glob("*.py"))]
+    targets = [repo_root / "app.py", *sorted((repo_root / "quantv2" / "ui" / "views").glob("*.py"))]
     checked = 0
     for path in targets:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -155,7 +155,7 @@ def test_render_news_cards_sanitizes_csv_filename():
             "summary": "Equities advance.",
         }
     ]
-    with patch("views.news.st") as mock_st:
+    with patch("quantv2.ui.views.news.st") as mock_st:
         mock_st.columns.side_effect = lambda spec, *a, **kw: [
             MagicMock() for _ in range(len(spec) if isinstance(spec, (list, tuple)) else int(spec))
         ]

@@ -16,9 +16,7 @@ if "yfinance" not in sys.modules:
     sys.modules["yfinance"] = MagicMock()
 
 import app
-import charts
-import data_layer
-from quant_engine import (
+from quantv2.core.quant_engine import (
     BacktestConfig,
     bootstrap_sharpe_ci,
     compute_factor_correlations,
@@ -33,8 +31,10 @@ from quant_engine import (
     run_long_short_backtest,
     run_walk_forward,
 )
+from quantv2.data import data_layer
+from quantv2.ui import charts
+from quantv2.ui.views.news import ALL_SOURCES_OPTION, classify_headline_tone, filter_news_by_source, get_news_sources
 from tests.test_quant_engine import make_synthetic_ohlcv
-from views.news import ALL_SOURCES_OPTION, classify_headline_tone, filter_news_by_source, get_news_sources
 
 
 def test_fetch_data_handles_multiindex_and_empty():
@@ -202,7 +202,7 @@ def test_streamlit_app_single_stock_run_mocked():
 
 
 def test_build_run_summary_text_handles_full_and_missing_metrics():
-    from views.single_stock import build_run_summary_text
+    from quantv2.ui.views.single_stock import build_run_summary_text
 
     full = build_run_summary_text(
         ticker="RELIANCE.NS",
@@ -243,7 +243,7 @@ def test_build_run_summary_text_handles_full_and_missing_metrics():
 
 
 def test_build_copy_summary_script_escapes_html_breakout():
-    from views.single_stock import build_copy_summary_script
+    from quantv2.ui.views.single_stock import build_copy_summary_script
 
     script = build_copy_summary_script('</script><b>&"x"</b>')
     assert "</script><b>" not in script
@@ -299,7 +299,7 @@ def test_streamlit_app_cross_sectional_run_mocked():
 
 
 def test_universe_sector_filter_handles_selection_and_missing_values():
-    from views.cross_sectional import filter_universe_by_sector, get_universe_sector_options
+    from quantv2.ui.views.cross_sectional import filter_universe_by_sector, get_universe_sector_options
 
     df = pd.DataFrame(
         {
@@ -629,7 +629,7 @@ def test_glossary_csv_export_contains_all_entries_and_quotes_commas():
     import csv
     import io
 
-    from views.glossary import GLOSSARY_ENTRIES, build_glossary_csv
+    from quantv2.ui.views.glossary import GLOSSARY_ENTRIES, build_glossary_csv
 
     csv_text = build_glossary_csv().decode("utf-8")
     rows = list(csv.DictReader(io.StringIO(csv_text)))
@@ -643,7 +643,7 @@ def test_glossary_csv_export_contains_all_entries_and_quotes_commas():
     assert "," in turnover_row["plain_meaning"]
     assert turnover_row["plain_meaning"] == GLOSSARY_ENTRIES[0]["plain_meaning"]
 def test_highlight_glossary_match_preserves_case_and_escapes_html():
-    from views.glossary import highlight_glossary_match
+    from quantv2.ui.views.glossary import highlight_glossary_match
 
     # Empty or whitespace query leaves text escaped and unhighlighted
     assert highlight_glossary_match("Sharpe Ratio", "   ") == "Sharpe Ratio"
@@ -664,7 +664,7 @@ def test_holdings_correlation_plot_and_wf_sidebar_controls():
     import numpy as np
     import pandas as pd
 
-    from charts import plot_holdings_correlation
+    from quantv2.ui.charts import plot_holdings_correlation
 
     rng = np.random.default_rng(42)
     dates = pd.bdate_range("2024-01-01", periods=80)
@@ -822,7 +822,7 @@ def test_query_param_ticker_roundtrip_and_invalid_fallback():
 
 def test_single_stock_run_shows_clear_error_on_empty_price_history():
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    with patch("views.single_stock.fetch_data", return_value=pd.DataFrame()):
+    with patch("quantv2.ui.views.single_stock.fetch_data", return_value=pd.DataFrame()):
         at = AppTest.from_file(str(app_path))
         at.run(timeout=20)
         run_buttons = [b for b in at.sidebar.button if b.label == "Run Strategy"]
@@ -945,7 +945,7 @@ def test_market_news_source_filter_in_app():
         },
     ]
 
-    with patch("views.news.fetch_category_news", return_value=[dict(a) for a in sample_articles]):
+    with patch("quantv2.ui.views.news.fetch_category_news", return_value=[dict(a) for a in sample_articles]):
         at = AppTest.from_file(str(app_path))
         at.run(timeout=20)
         at.sidebar.radio[0].set_value("Market News").run(timeout=20)

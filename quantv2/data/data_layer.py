@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-from url_safety import safe_external_url
+from quantv2.data.url_safety import safe_external_url
 
 logger = logging.getLogger(__name__)
 

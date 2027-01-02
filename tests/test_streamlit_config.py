@@ -8,7 +8,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from quant_engine import STOCK_UNIVERSE
+from quantv2.core.quant_engine import STOCK_UNIVERSE
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / ".streamlit" / "config.toml"
 FORBIDDEN_KEY_SUBSTRINGS = ("password", "token", "secret", "api_key", "apikey", "credential")

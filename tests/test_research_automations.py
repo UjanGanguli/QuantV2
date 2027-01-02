@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-import research_automations as auto
+from quantv2.automations import research_automations as auto
 
 
 def test_research_checks_pass_and_fail_closed():

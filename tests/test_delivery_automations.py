@@ -3,7 +3,7 @@
 
 import pytest
 
-import delivery_automations as auto
+from quantv2.automations import delivery_automations as auto
 
 
 def test_delivery_checks_pass_and_fail_closed():

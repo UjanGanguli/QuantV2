@@ -10,9 +10,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from views import escape_markdown as views_escape_markdown
-from views.helpers import escape_markdown
-from views.news import render_news_cards
+from quantv2.ui.views import escape_markdown as views_escape_markdown
+from quantv2.ui.views.helpers import escape_markdown
+from quantv2.ui.views.news import render_news_cards
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", "\r\n\t", "\x00\x1b"])
@@ -88,7 +88,7 @@ def test_render_news_cards_escapes_markdown_and_keeps_csv_raw():
             "summary": raw_summary,
         }
     ]
-    with patch("views.news.st") as mock_st:
+    with patch("quantv2.ui.views.news.st") as mock_st:
         mock_st.columns.side_effect = lambda spec, *a, **kw: [
             MagicMock() for _ in range(len(spec) if isinstance(spec, (list, tuple)) else int(spec))
         ]
