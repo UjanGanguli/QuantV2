@@ -25,6 +25,8 @@ from quantv2.data.url_safety import safe_external_url
 from quantv2.core.log_safety import get_safe_logger
 from quantv2.core.log_safety import safe_log_value as _safe_log_value
 from quantv2.data.url_safety import safe_external_url
+from quantv2.data.http_client import OutboundHTTPError, fetch_safe
+from quantv2.data.url_safety import safe_external_url
 
 logger = get_safe_logger(__name__)
 
@@ -380,6 +382,27 @@ fetch_multi_with_issues.clear = _fetch_multi_bundle.clear
 
 def _safe_http_url(url: object) -> str:
     return safe_external_url(url)
+
+
+def fetch_safe_provider_bytes(
+    provider: str,
+    url: Optional[str] = None,
+    *,
+    expected_content_types: Optional[tuple[str, ...]] = None,
+    transport: Optional[object] = None,
+) -> Optional[bytes]:
+    """Fetch an external provider resource via centralized HTTP policy, returning None on policy/transport failure."""
+    try:
+        response = fetch_safe(
+            provider,
+            url,
+            expected_content_types=expected_content_types,
+            transport=transport,  # type: ignore[arg-type]
+        )
+        return response.content
+    except OutboundHTTPError as exc:
+        logger.warning("Outbound HTTP request blocked or failed for provider %s: %s", _safe_log_value(provider), _safe_log_value(exc))
+        return None
 
 
 def _parse_publish_time(raw_content: dict, raw_item: dict) -> tuple[float, str]:
