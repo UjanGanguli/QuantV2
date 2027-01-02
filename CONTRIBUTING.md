@@ -27,3 +27,47 @@ New contributors should read the [collaborator guide](docs/collaborator_guide.md
 5. Run Tests: Execute pytest and ruff check locally before opening a pull request.
 6. Submit a Pull Request: Reference the linked issue and keep changes focused.
 7. Co-Authorship: All collaborative contributions support git co-authorship trailers (`Co-authored-by: Name <email>`).
+
+## Winter of Code (WOCS) Contributions
+
+QuantV2 welcomes Winter of Code contributors. Start with an open issue labeled `wocs` plus one difficulty label: `level 1` (beginner-friendly, small and well-scoped), `level 2` (intermediate, some familiarity with the codebase expected), or `level 3` (advanced, larger design or quantitative-finance work). Pick an issue that is unassigned, has no linked pull request, and is not labeled `claimed`.
+
+### Claiming and assignment rules
+
+- Comment on the issue with a short plan and wait for a maintainer to confirm the claim before starting work. Do not start on an issue someone else has claimed.
+- Work on one claimed issue at a time. If you are stuck or cannot finish, comment on the issue so it can be reassigned.
+- Keep the pull request scoped to the claimed issue. Unrelated refactors, formatting sweeps, or drive-by changes belong in a separate issue.
+
+### Local setup
+
+```bash
+git clone https://github.com/UjanGanguli/QuantV2.git
+cd QuantV2
+python -m venv .venv
+# Activate the virtual environment for your shell, then:
+pip install -r requirements.txt -r requirements-dev.txt
+streamlit run app.py
+```
+
+### Code style and tests
+
+- Follow the Ruff configuration in `pyproject.toml`; run `ruff check .` before pushing.
+- Add or update tests for behavior changes and run `pytest` before opening a pull request. Note any test you could not run in the pull request description.
+- Keep quantitative logic deterministic and covered by tests where practical; do not commit credentials, API keys, or restricted market data.
+
+### Pull request checklist
+
+- Reference the claimed issue (for example, `Closes #123`) and use a clear title.
+- Explain what changed, why, and how you verified it (tests run, screenshots for UI changes).
+- Make sure CI passes and respond to review comments; do not force-push over a review in progress without saying so.
+- One pull request per issue. Duplicate or spam pull requests for the same issue may be closed without review.
+
+## AI-Assisted Contribution Policy
+
+AI tools may be used to help understand the codebase, draft code, or write tests, but the contributor is fully responsible for everything they submit.
+
+- You must understand, review, and be able to explain every line you submit. Do not submit generated code you have not read and tested.
+- Disclose significant AI assistance in the pull request description (for example, "Drafted with AI assistance; reviewed and tested by me").
+- Do not use AI to generate low-effort or bulk pull requests, issue spam, or documentation-only churn with no real improvement. Such contributions may be closed.
+- Never paste credentials, private data, or proprietary code into AI tools, and do not submit AI output that reproduces copyrighted or proprietary material.
+- Maintainers may ask questions about your change; inability to explain it is grounds to request changes or close the pull request.
