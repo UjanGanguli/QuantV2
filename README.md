@@ -252,3 +252,16 @@ See [SECURITY.md](SECURITY.md) for vulnerability disclosure instructions.
 ## License
 
 Licensed under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for details.
+
+## Winter of Code (WOCS)
+
+QuantV2 is open to Winter of Code contributors of all experience levels. Tech stack: Python, Streamlit, pandas, NumPy, Plotly, and yfinance, with pytest and Ruff for testing and linting.
+
+Start here:
+
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, claiming rules, code style, pull request expectations, and the AI-assisted contribution policy.
+2. Pick an unassigned, unclaimed issue labeled [`wocs`](https://github.com/UjanGanguli/QuantV2/issues?q=is%3Aissue+state%3Aopen+label%3Awocs): `level 1` for beginner-friendly tasks, `level 2` for intermediate work, and `level 3` for advanced quantitative or design work.
+3. Comment on the issue with a short plan and wait for maintainer confirmation before starting.
+4. Install dependencies with `pip install -r requirements.txt -r requirements-dev.txt`, run the app with `streamlit run app.py`, and verify changes with `pytest` and `ruff check .`.
+
+Questions and proposals are welcome in [GitHub Discussions](https://github.com/UjanGanguli/QuantV2/discussions).
