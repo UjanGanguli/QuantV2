@@ -526,6 +526,43 @@ def test_post_preset_manual_edits_and_lazy_single_stock_news():
         mock_ticker.assert_not_called()
 
 
+def test_indian_equity_news_tone_keywords():
+    for headline in (
+        "Company declares dividend",
+        "Board announces buyback",
+        "Company secures new order",
+        "Company plans expansion",
+        "Regulator grants approval",
+        "Operating margin improves",
+    ):
+        assert classify_headline_tone(headline) == "Positive", headline
+    for summary in (
+        "Regulator imposes penalty",
+        "Company in default",
+        "Regulator opens probe",
+        "Company announces layoff",
+        "Demand slowdown",
+        "EARNINGS MISS EXPECTATIONS",
+    ):
+        assert classify_headline_tone("Quarterly update", summary) == "Negative", summary
+
+
+def test_ambiguous_news_tone_keywords_require_financial_context():
+    for headline in (
+        "Court issues order",
+        "Sort rows in alphabetical order",
+        "Candidate wins by a narrow margin",
+        "Page margin settings",
+        "Do not miss tonight's show",
+        "Miss India crowned",
+        "Border commission meets today",
+    ):
+        assert classify_headline_tone(headline) == "Neutral", headline
+    assert classify_headline_tone("Buyback announced amid probe") == "Neutral"
+    assert classify_headline_tone("Operating margin declines") == "Negative"
+    assert classify_headline_tone("Company", "won a major order") == "Positive"
+
+
 def test_news_tone_classification_recency_and_custom_ticker_notice():
     assert classify_headline_tone("Nifty rallies to record high on strong inflows") == "Positive"
     assert classify_headline_tone("Bank shares slump after rate cut warning") == "Negative"
