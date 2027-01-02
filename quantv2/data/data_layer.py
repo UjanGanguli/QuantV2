@@ -13,7 +13,6 @@ Shared Cache Isolation Policy:
     - Return copy-safe values so caller mutations cannot poison cached entries.
 """
 
-import logging
 import math
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -23,14 +22,11 @@ import streamlit as st
 import yfinance as yf
 
 from quantv2.data.url_safety import safe_external_url
+from quantv2.core.log_safety import get_safe_logger
+from quantv2.core.log_safety import safe_log_value as _safe_log_value
+from quantv2.data.url_safety import safe_external_url
 
-logger = logging.getLogger(__name__)
-
-
-def _safe_log_value(value: object) -> str:
-    """Return a single line log safe representation without control characters."""
-    text = str(value).replace("\r", "?").replace("\n", "?")
-    return "".join(ch if ch.isprintable() else "?" for ch in text)
+logger = get_safe_logger(__name__)
 
 REQUIRED_OHLCV_COLS = ["Open", "High", "Low", "Close", "Volume"]
 CACHE_SCHEMA_VERSION = "v1"

@@ -35,6 +35,14 @@ from quantv2.data.data_layer import (
     fetch_ticker_news,
 )
 from quantv2.ui.views import (
+from quantv2.core.log_safety import get_safe_logger, safe_log_value
+from quant_engine import (
+    STOCK_SECTORS,
+    STOCK_UNIVERSE,
+    UNIVERSE_PRESETS,
+    normalize_nse_ticker,
+)
+from views import (
     FACTOR_TOOLTIPS,
     get_print_friendly_css,
     handle_cross_sectional_mode,
@@ -44,6 +52,8 @@ from quantv2.ui.views import (
     safe_filename,
 )
 from quantv2.ui.views.glossary import GLOSSARY_CATEGORIES
+
+logger = get_safe_logger(__name__)
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -1246,6 +1256,12 @@ def main():
                             st.session_state["_preset_error_v2"] = f"Invalid preset JSON: {exc}"
                 if st.session_state.get("_preset_error_v2"):
                     st.error(st.session_state["_preset_error_v2"])
+                            logger.warning(
+                                "Invalid preset JSON upload (%s): %s",
+                                safe_log_value(uploaded_preset.name),
+                                safe_log_value(exc),
+                            )
+                            st.error(f"Invalid preset JSON: {exc}")
                 elif st.session_state.get("_preset_notice_v2"):
                     st.caption(st.session_state["_preset_notice_v2"])
 
