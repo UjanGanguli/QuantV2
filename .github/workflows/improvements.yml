@@ -3,12 +3,12 @@ name: Improvements
 on:
   pull_request:
     paths:
-      - "alpha_signals.py"
-      - "validation_controls.py"
-      - "data_controls.py"
-      - "portfolio_controls.py"
-      - "product_controls.py"
-      - "engineering_controls.py"
+      - "quantv2/core/alpha_signals.py"
+      - "quantv2/ui/validation_controls.py"
+      - "quantv2/ui/data_controls.py"
+      - "quantv2/ui/portfolio_controls.py"
+      - "quantv2/ui/product_controls.py"
+      - "quantv2/ui/engineering_controls.py"
       - "tests/test_alpha_signals.py"
       - "tests/test_validation_controls.py"
       - "tests/test_data_controls.py"

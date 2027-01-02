@@ -3,7 +3,7 @@ name: Delivery automations
 on:
   pull_request:
     paths:
-      - "delivery_automations.py"
+      - "quantv2/automations/delivery_automations.py"
       - "tests/test_delivery_automations.py"
       - ".github/workflows/delivery_automations.yml"
   workflow_dispatch:

@@ -3,7 +3,7 @@ name: Research automations
 on:
   pull_request:
     paths:
-      - "research_automations.py"
+      - "quantv2/automations/research_automations.py"
       - "tests/test_research_automations.py"
       - ".github/workflows/research_automations.yml"
   workflow_dispatch:
