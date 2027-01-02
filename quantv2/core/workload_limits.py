@@ -55,9 +55,7 @@ def get_workload_limits() -> WorkloadLimits:
         max_date_range_days=_read_positive_int_env(
             "QUANTV2_MAX_DATE_RANGE_DAYS", DEFAULT_WORKLOAD_LIMITS.max_date_range_days
         ),
-        max_series_rows=_read_positive_int_env(
-            "QUANTV2_MAX_SERIES_ROWS", DEFAULT_WORKLOAD_LIMITS.max_series_rows
-        ),
+        max_series_rows=_read_positive_int_env("QUANTV2_MAX_SERIES_ROWS", DEFAULT_WORKLOAD_LIMITS.max_series_rows),
     )
 
 

@@ -6,9 +6,8 @@
 import ast
 from pathlib import Path
 
-import pandas as pd
-
 import data_layer
+import pandas as pd
 
 
 def _sample_ohlcv(periods: int = 5, base_price: float = 100.0) -> pd.DataFrame:
@@ -27,11 +26,7 @@ def _sample_ohlcv(periods: int = 5, base_price: float = 100.0) -> pd.DataFrame:
 
 def test_all_streamlit_caches_have_ttl_and_max_entries():
     repo_root = Path(__file__).resolve().parent.parent
-    py_files = [
-        p
-        for p in repo_root.rglob("*.py")
-        if ".venv" not in p.parts and "tests" not in p.parts
-    ]
+    py_files = [p for p in repo_root.rglob("*.py") if ".venv" not in p.parts and "tests" not in p.parts]
     checked = 0
     for path in py_files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -42,10 +37,7 @@ def test_all_streamlit_caches_have_ttl_and_max_entries():
                 if not isinstance(dec, ast.Call):
                     continue
                 func = dec.func
-                is_cache = (
-                    isinstance(func, ast.Attribute)
-                    and func.attr in {"cache_data", "cache_resource"}
-                )
+                is_cache = isinstance(func, ast.Attribute) and func.attr in {"cache_data", "cache_resource"}
                 if not is_cache:
                     continue
                 checked += 1

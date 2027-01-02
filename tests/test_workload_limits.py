@@ -7,12 +7,11 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import data_layer
 import pandas as pd
 import pytest
 
-import data_layer
 from quantv2.core.quant_engine import BacktestConfig, run_backtest, run_portfolio_backtest
-from tests.test_quant_engine import make_synthetic_ohlcv
 from quantv2.core.workload_limits import (
     DEFAULT_WORKLOAD_LIMITS,
     WorkloadLimitError,
@@ -22,6 +21,7 @@ from quantv2.core.workload_limits import (
     validate_series_rows,
     validate_ticker_count,
 )
+from tests.test_quant_engine import make_synthetic_ohlcv
 
 
 def test_ticker_count_boundary_at_and_over_limit():

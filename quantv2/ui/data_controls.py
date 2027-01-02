@@ -32,9 +32,7 @@ def reconcile(left: Mapping[str, float], right: Mapping[str, float], tolerance: 
         raise ValueError("tolerance cannot be negative")
     names = sorted(set(left) | set(right))
     mismatches = [
-        name
-        for name in names
-        if name not in left or name not in right or abs(left[name] - right[name]) > tolerance
+        name for name in names if name not in left or name not in right or abs(left[name] - right[name]) > tolerance
     ]
     return {"matched": not mismatches, "mismatches": mismatches}
 
@@ -112,9 +110,7 @@ def business_days(start: date, count: int, holidays: set[date] | None = None) ->
 def restatement_diff(old: Mapping[str, float], new: Mapping[str, float]) -> dict[str, float]:
     """Return changed values between two published snapshots."""
     return {
-        name: new[name] - old.get(name, 0.0)
-        for name in sorted(set(old) | set(new))
-        if old.get(name) != new.get(name)
+        name: new[name] - old.get(name, 0.0) for name in sorted(set(old) | set(new)) if old.get(name) != new.get(name)
     }
 
 

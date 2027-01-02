@@ -367,9 +367,7 @@ def handle_finance_glossary_mode(
         options=GLOSSARY_CATEGORIES,
         horizontal=True,
         key="w_glossary_topic_pills",
-        on_change=lambda: st.session_state.update(
-            {"w_glossary_topic": st.session_state.get("w_glossary_topic_pills")}
-        ),
+        on_change=lambda: st.session_state.update({"w_glossary_topic": st.session_state.get("w_glossary_topic_pills")}),
         label_visibility="collapsed",
     )
 
@@ -400,7 +398,10 @@ def handle_finance_glossary_mode(
     with k1:
         st.markdown(render_metric_card("Terms Shown", f"{len(filtered)}", "metric-neutral"), unsafe_allow_html=True)
     with k2:
-        st.markdown(render_metric_card("Total Glossary Terms", f"{len(GLOSSARY_ENTRIES)}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Total Glossary Terms", f"{len(GLOSSARY_ENTRIES)}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
     with k3:
         shown_cats = len({e["category"] for e in filtered})
         st.markdown(render_metric_card("Topics Matched", f"{shown_cats}", "metric-neutral"), unsafe_allow_html=True)
@@ -409,12 +410,11 @@ def handle_finance_glossary_mode(
     if not filtered:
         st.info("No matching finance terms found. Try clearing your search filter or switching to All Topics.")
     else:
-
         st.download_button(
             "Download Glossary CSV",
             data=build_glossary_csv(),
             file_name=safe_filename("quantengine_finance_glossary.csv"),
-              mime="text/csv",
+            mime="text/csv",
         )
         for entry in filtered:
             with st.container(border=True):
@@ -432,9 +432,7 @@ def handle_finance_glossary_mode(
                     f"- **In QuantEngine v2:** {highlight_glossary_match(entry['in_quantengine'], inline_query)}\n"
                     f"- **Example:** {highlight_glossary_match(entry['example'], inline_query)}",
                     unsafe_allow_html=True,
-            )
-
-
+                )
 
 
 def build_glossary_csv(entries: List[Dict[str, str]] | None = None) -> bytes:

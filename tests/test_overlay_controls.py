@@ -26,7 +26,14 @@ def test_overlay_blend_neutral_decay_event_golden():
     assert overlay.golden_snapshot({"B": 1.23456789, "A": 1.0}) == {"A": 1.0, "B": 1.234568}
 
 
-@pytest.mark.parametrize("call", [lambda: overlay.leverage_cap([1.0], 3.0), lambda: overlay.overlay_weight(0.5, 1.0, 0.9), lambda: overlay.breadth_score(0, 0)])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: overlay.leverage_cap([1.0], 3.0),
+        lambda: overlay.overlay_weight(0.5, 1.0, 0.9),
+        lambda: overlay.breadth_score(0, 0),
+    ],
+)
 def test_overlay_rejects_unsafe(call):
     with pytest.raises(ValueError):
         call()

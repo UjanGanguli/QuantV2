@@ -16,12 +16,8 @@ _KV_SECRET_RE = re.compile(
     r"(\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;&]+)"
 )
 _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*")
-_QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&](?:api_key|apikey|token|access_token|secret|password|key)=)([^&\s]+)"
-)
-_TOKEN_PREFIX_RE = re.compile(
-    r"\b(?:sk-[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b"
-)
+_QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:api_key|apikey|token|access_token|secret|password|key)=)([^&\s]+)")
+_TOKEN_PREFIX_RE = re.compile(r"\b(?:sk-[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b")
 
 
 def _strip_control_chars(text: str) -> str:

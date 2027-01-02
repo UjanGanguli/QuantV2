@@ -36,6 +36,7 @@ from quantv2.data.data_layer import (
     fetch_ticker_news,
     validate_ohlcv_bars,
 )
+from quantv2.data.trading_calendar import NSE_CALENDAR
 from quantv2.ui.charts import (
     plot_candlestick_with_signals,
     plot_cost_sensitivity,
@@ -52,8 +53,6 @@ from quantv2.ui.charts import (
     plot_walk_forward_equity,
     plot_walk_forward_results,
 )
-from quantv2.ui.views.helpers import (
-from quantv2.data.trading_calendar import NSE_CALENDAR
 from quantv2.ui.views.helpers import (
     FACTOR_TOOLTIPS,
     dataframe_to_safe_csv_bytes,
@@ -76,11 +75,7 @@ TRADES_EXPORT_COLUMNS = (
     "reason",
 )
 
-TRADES_CSV_HELP = (
-    "Export trade log CSV with stable columns: "
-    + ", ".join(TRADES_EXPORT_COLUMNS)
-    + "."
-)
+TRADES_CSV_HELP = "Export trade log CSV with stable columns: " + ", ".join(TRADES_EXPORT_COLUMNS) + "."
 
 
 def prepare_trades_export_df(trades: list[dict] | pd.DataFrame) -> pd.DataFrame:
@@ -119,8 +114,9 @@ def build_trades_export_filename(
         f"{clean_ticker}_{clean_strategy}_{date_range}_trades.csv",
         default="trades.csv",
     )
-from quantv2.ui.views.news import render_news_cards
-from quantv2.core.workload_limits import WorkloadLimitError, validate_date_range, validate_series_rows
+
+
+from quantv2.core.workload_limits import WorkloadLimitError, validate_date_range, validate_series_rows  # noqa: E402
 
 
 def build_copy_summary_script(summary_text: str) -> str:
@@ -132,8 +128,7 @@ def build_copy_summary_script(summary_text: str) -> str:
         .replace("&", chr(92) + "u0026")
     )
     return (
-        "<script>if (navigator.clipboard) { navigator.clipboard"
-        f".writeText({payload}).catch(() => {{}}); }}</script>"
+        f"<script>if (navigator.clipboard) {{ navigator.clipboard.writeText({payload}).catch(() => {{}}); }}</script>"
     )
 
 
@@ -191,9 +186,7 @@ def build_run_summary_text(
         )
     if total_costs is not None:
         cost_drag = (
-            f"{(total_costs / initial_capital * 100):.2f}%"
-            if initial_capital and initial_capital > 0
-            else "N/A"
+            f"{(total_costs / initial_capital * 100):.2f}%" if initial_capital and initial_capital > 0 else "N/A"
         )
         lines.append(f"Total Costs: Rs. {total_costs:,.0f} | Cost Drag: {cost_drag}")
     if "participation_rate" in ctx or "clipped_trade_count" in ctx:
@@ -315,12 +308,18 @@ def handle_single_stock_mode(
             featured_df = compute_features(raw_df, ma_fast, ma_slow, use_wilder_rsi=use_wilder_rsi)
             featured_df = detect_regime(featured_df)
             signal_df = generate_signals(
-                featured_df, wt_mom, wt_mr, wt_vol,
-                quality_filter=quality_filter, regime_aware=regime_aware,
+                featured_df,
+                wt_mom,
+                wt_mr,
+                wt_vol,
+                quality_filter=quality_filter,
+                regime_aware=regime_aware,
             )
 
         if len(signal_df) <= config.lookback + 1:
-            st.warning("Not enough bars after feature warm-up for backtesting. Try a longer Data Period or smaller Slow MA.")
+            st.warning(
+                "Not enough bars after feature warm-up for backtesting. Try a longer Data Period or smaller Slow MA."
+            )
             return False
 
         with st.spinner("Running backtest with vol-targeted sizing..."):
@@ -371,10 +370,14 @@ def handle_single_stock_mode(
         if run_sig_test and len(strat_returns) > 30:
             with st.spinner("Running significance tests (bootstrap + permutation)..."):
                 sig_results = bootstrap_sharpe_ci(
-                    strat_returns, risk_free_rate=risk_free_rate, seed=int(random_seed),
+                    strat_returns,
+                    risk_free_rate=risk_free_rate,
+                    seed=int(random_seed),
                 )
                 perm_results = permutation_test_alpha(
-                    strat_returns, bench_returns, seed=int(random_seed),
+                    strat_returns,
+                    bench_returns,
+                    seed=int(random_seed),
                 )
 
         with st.spinner("Computing factor correlation diagnostics..."):
@@ -458,17 +461,20 @@ def _render_single_stock_results(
         if window_warn:
             st.warning(window_warn)
         if current_params is not None:
-            stale = any([
-                current_params.get("selected_ticker") != ctx.get("selected_ticker"),
-                current_params.get("period") != ctx.get("period"),
-                current_params.get("start_date") != ctx.get("start_date"),
-                current_params.get("end_date") != ctx.get("end_date"),
-                int(current_params.get("ma_fast", 0)) != ctx.get("ma_fast"),
-                int(current_params.get("ma_slow", 0)) != ctx.get("ma_slow"),
-                current_params.get("execution_timing") != ctx.get("execution_timing"),
-                int(current_params.get("slippage", 0)) + int(current_params.get("commission", 0)) != ctx.get("cost_bps"),
-                bool(current_params.get("use_wilder_rsi")) != bool(ctx.get("use_wilder_rsi")),
-            ])
+            stale = any(
+                [
+                    current_params.get("selected_ticker") != ctx.get("selected_ticker"),
+                    current_params.get("period") != ctx.get("period"),
+                    current_params.get("start_date") != ctx.get("start_date"),
+                    current_params.get("end_date") != ctx.get("end_date"),
+                    int(current_params.get("ma_fast", 0)) != ctx.get("ma_fast"),
+                    int(current_params.get("ma_slow", 0)) != ctx.get("ma_slow"),
+                    current_params.get("execution_timing") != ctx.get("execution_timing"),
+                    int(current_params.get("slippage", 0)) + int(current_params.get("commission", 0))
+                    != ctx.get("cost_bps"),
+                    bool(current_params.get("use_wilder_rsi")) != bool(ctx.get("use_wilder_rsi")),
+                ]
+            )
             if stale:
                 st.info("Sidebar settings changed since this run. Click Run Strategy to refresh results.")
 
@@ -494,14 +500,23 @@ def _render_single_stock_results(
 
     m5, m6, m7, m8 = st.columns(4)
     with m5:
-        st.markdown(render_metric_card("Sortino", f"{metrics.get('Sortino Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Sortino", f"{metrics.get('Sortino Ratio', 0):.2f}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
     with m6:
-        st.markdown(render_metric_card("Calmar", f"{metrics.get('Calmar Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Calmar", f"{metrics.get('Calmar Ratio', 0):.2f}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
     with m7:
         ann_vol = metrics.get("Ann. Volatility (%)", 0)
         st.markdown(render_metric_card("Ann. Vol", f"{ann_vol:.1f}%", "metric-neutral"), unsafe_allow_html=True)
     with m8:
-        st.markdown(render_metric_card("Tail Ratio", f"{metrics.get('Tail Ratio', 0):.2f}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Tail Ratio", f"{metrics.get('Tail Ratio', 0):.2f}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
 
     if "Beta" in metrics:
         ab1, ab2, ab3, ab4 = st.columns(4)
@@ -521,20 +536,34 @@ def _render_single_stock_results(
 
     cost_col1, cost_col2, cost_col3, cost_col4 = st.columns(4)
     with cost_col1:
-        st.markdown(render_metric_card("Total Costs", f"₹{bt['total_costs']:,.0f}", "metric-negative"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Total Costs", f"₹{bt['total_costs']:,.0f}", "metric-negative"), unsafe_allow_html=True
+        )
     with cost_col2:
         cost_drag = bt["total_costs"] / config.initial_capital * 100
         st.markdown(render_metric_card("Cost Drag", f"{cost_drag:.2f}%", "metric-negative"), unsafe_allow_html=True)
     with cost_col3:
-        st.markdown(render_metric_card("VaR (95% / 1d)", f"{metrics.get('VaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("VaR (95% / 1d)", f"{metrics.get('VaR (95%) (%)', 0):+.2f}%", "metric-negative"),
+            unsafe_allow_html=True,
+        )
     with cost_col4:
-        st.markdown(render_metric_card("CVaR (95% / 1d)", f"{metrics.get('CVaR (95%) (%)', 0):+.2f}%", "metric-negative"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("CVaR (95% / 1d)", f"{metrics.get('CVaR (95%) (%)', 0):+.2f}%", "metric-negative"),
+            unsafe_allow_html=True,
+        )
 
     dd_dur1, dd_dur2, _, _ = st.columns(4)
     with dd_dur1:
-        st.markdown(render_metric_card("Max DD Days", f"{metrics.get('Max Drawdown Days', 0)}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Max DD Days", f"{metrics.get('Max Drawdown Days', 0)}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
     with dd_dur2:
-        st.markdown(render_metric_card("Avg DD Days", f"{metrics.get('Avg Drawdown Days', 0):.1f}", "metric-neutral"), unsafe_allow_html=True)
+        st.markdown(
+            render_metric_card("Avg DD Days", f"{metrics.get('Avg Drawdown Days', 0):.1f}", "metric-neutral"),
+            unsafe_allow_html=True,
+        )
 
     bcol1, bcol2, bcol3, _ = st.columns([1, 1, 1, 1])
     with bcol1:
@@ -563,30 +592,32 @@ def _render_single_stock_results(
     baseline = st.session_state.get("baseline_v2")
     if baseline is not None:
         bm = baseline["metrics"]
-        comp_df = pd.DataFrame([
-            {
-                "Run": "Current",
-                "Total Return (%)": metrics.get("Total Return (%)", 0),
-                "CAGR (%)": metrics.get("CAGR (%)", 0),
-                "Sharpe Ratio": metrics.get("Sharpe Ratio", 0),
-                "Calmar Ratio": metrics.get("Calmar Ratio", 0),
-                "Max Drawdown (%)": metrics.get("Max Drawdown (%)", 0),
-                "VaR 95% (%)": metrics.get("VaR (95%) (%)", 0),
-                "CVaR 95% (%)": metrics.get("CVaR (95%) (%)", 0),
-                "Total Costs (₹)": round(bt["total_costs"], 0),
-            },
-            {
-                "Run": baseline["label"],
-                "Total Return (%)": bm.get("Total Return (%)", 0),
-                "CAGR (%)": bm.get("CAGR (%)", 0),
-                "Sharpe Ratio": bm.get("Sharpe Ratio", 0),
-                "Calmar Ratio": bm.get("Calmar Ratio", 0),
-                "Max Drawdown (%)": bm.get("Max Drawdown (%)", 0),
-                "VaR 95% (%)": bm.get("VaR (95%) (%)", 0),
-                "CVaR 95% (%)": bm.get("CVaR (95%) (%)", 0),
-                "Total Costs (₹)": round(baseline["total_costs"], 0),
-            },
-        ])
+        comp_df = pd.DataFrame(
+            [
+                {
+                    "Run": "Current",
+                    "Total Return (%)": metrics.get("Total Return (%)", 0),
+                    "CAGR (%)": metrics.get("CAGR (%)", 0),
+                    "Sharpe Ratio": metrics.get("Sharpe Ratio", 0),
+                    "Calmar Ratio": metrics.get("Calmar Ratio", 0),
+                    "Max Drawdown (%)": metrics.get("Max Drawdown (%)", 0),
+                    "VaR 95% (%)": metrics.get("VaR (95%) (%)", 0),
+                    "CVaR 95% (%)": metrics.get("CVaR (95%) (%)", 0),
+                    "Total Costs (₹)": round(bt["total_costs"], 0),
+                },
+                {
+                    "Run": baseline["label"],
+                    "Total Return (%)": bm.get("Total Return (%)", 0),
+                    "CAGR (%)": bm.get("CAGR (%)", 0),
+                    "Sharpe Ratio": bm.get("Sharpe Ratio", 0),
+                    "Calmar Ratio": bm.get("Calmar Ratio", 0),
+                    "Max Drawdown (%)": bm.get("Max Drawdown (%)", 0),
+                    "VaR 95% (%)": bm.get("VaR (95%) (%)", 0),
+                    "CVaR 95% (%)": bm.get("CVaR (95%) (%)", 0),
+                    "Total Costs (₹)": round(baseline["total_costs"], 0),
+                },
+            ]
+        )
         st.dataframe(
             comp_df,
             use_container_width=True,
@@ -605,25 +636,29 @@ def _render_single_stock_results(
 
     st.markdown("###")
 
-    tabs = st.tabs([
-        "Price & Signals",
-        "Equity & Drawdown",
-        "Regime Analysis",
-        "Monte Carlo",
-        "Factor Analysis",
-        "Factor Correlations",
-        "Cost Sensitivity",
-        "Walk-Forward",
-        "Significance Tests",
-        "Trade Log",
-        "How It Works",
-        "Stock & Sector News",
-    ])
+    tabs = st.tabs(
+        [
+            "Price & Signals",
+            "Equity & Drawdown",
+            "Regime Analysis",
+            "Monte Carlo",
+            "Factor Analysis",
+            "Factor Correlations",
+            "Cost Sensitivity",
+            "Walk-Forward",
+            "Significance Tests",
+            "Trade Log",
+            "How It Works",
+            "Stock & Sector News",
+        ]
+    )
 
     with tabs[0]:
         ticker_title = STOCK_UNIVERSE.get(ticker, ticker)
         fig = plot_candlestick_with_signals(
-            signal_df, bt["signals"], title=f"{ticker_title} — Price Action",
+            signal_df,
+            bt["signals"],
+            title=f"{ticker_title} — Price Action",
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -658,10 +693,12 @@ def _render_single_stock_results(
                 ),
                 mime="text/csv",
             )
-        eq_export_df = pd.DataFrame({
-            "equity": bt["equity"],
-            "daily_return_pct": bt["equity"].pct_change().fillna(0.0) * 100.0,
-        }).join(
+        eq_export_df = pd.DataFrame(
+            {
+                "equity": bt["equity"],
+                "daily_return_pct": bt["equity"].pct_change().fillna(0.0) * 100.0,
+            }
+        ).join(
             signal_df[["Close", "signal", "signal_strength", "trend_regime", "vol_regime"]],
             how="left",
         )
@@ -677,12 +714,15 @@ def _render_single_stock_results(
         )
 
     with tabs[2]:
-        st.markdown("""<div class="explain-box">
+        st.markdown(
+            """<div class="explain-box">
             <strong>Regime Detection:</strong> The system classifies each day into trend regimes
             (bull/bear/neutral) based on price vs. slow MA and 60-day returns, and volatility regimes
             (low/normal/high) based on percentile rank of 20-day realized vol within a 1-year window.
             Signals are scaled down in bear markets and high-vol environments.
-        </div>""", unsafe_allow_html=True)
+        </div>""",
+            unsafe_allow_html=True,
+        )
 
         st.plotly_chart(plot_regime_timeline(signal_df), use_container_width=True)
 
@@ -690,13 +730,16 @@ def _render_single_stock_results(
         trend_cls = {"bull": "regime-bull", "bear": "regime-bear", "neutral": "regime-neutral"}
         vol_cls = {"low_vol": "regime-bull", "normal": "regime-neutral", "high_vol": "regime-bear"}
 
-        st.markdown(f"""
+        st.markdown(
+            f"""
         <div style="display:flex; gap:20px; margin:16px 0;">
-            <div>Current Trend: <span class="{trend_cls.get(latest['trend_regime'], 'regime-neutral')}">{latest['trend_regime'].upper()}</span></div>
-            <div>Vol Regime: <span class="{vol_cls.get(latest['vol_regime'], 'regime-neutral')}">{latest['vol_regime'].upper().replace('_', ' ')}</span></div>
-            <div style="color:#6b6b80;">Confidence: {latest['regime_confidence']:.1%}</div>
+            <div>Current Trend: <span class="{trend_cls.get(latest["trend_regime"], "regime-neutral")}">{latest["trend_regime"].upper()}</span></div>
+            <div>Vol Regime: <span class="{vol_cls.get(latest["vol_regime"], "regime-neutral")}">{latest["vol_regime"].upper().replace("_", " ")}</span></div>
+            <div style="color:#6b6b80;">Confidence: {latest["regime_confidence"]:.1%}</div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
         regime_counts = signal_df["trend_regime"].value_counts()
         r1, r2, r3 = st.columns(3)
@@ -705,12 +748,15 @@ def _render_single_stock_results(
         r3.metric("Bear Days", int(regime_counts.get("bear", 0)))
 
     with tabs[3]:
-        st.markdown("""<div class="explain-box">
+        st.markdown(
+            """<div class="explain-box">
             <strong>Monte Carlo Simulation:</strong> Bootstrapped from historical daily returns.
             The cone shows probability-weighted ranges of future price paths. Sample paths
             (thin lines) show individual simulated trajectories. Mean vs. median divergence
             indicates return distribution skewness.
-        </div>""", unsafe_allow_html=True)
+        </div>""",
+            unsafe_allow_html=True,
+        )
 
         mc_horizon = st.slider("Projection Horizon (days)", 10, 90, 30, key="mc_slider")
         last_price = float(signal_df["Close"].iloc[-1])
@@ -720,12 +766,15 @@ def _render_single_stock_results(
     with tabs[4]:
         st.plotly_chart(plot_factor_heatmap(signal_df), use_container_width=True)
 
-        st.markdown("""<div class="explain-box">
+        st.markdown(
+            """<div class="explain-box">
             <strong>Factor Scores in v2:</strong> Unlike v1's binary on/off, factors now produce
             <em>graded</em> scores. Momentum gives partial credit for weaker trends. Mean reversion
             scores scale with RSI depth and Bollinger %B confirmation. Volume scores grade by
             z-score magnitude. This continuous scoring feeds into cross-sectional ranking.
-        </div>""", unsafe_allow_html=True)
+        </div>""",
+            unsafe_allow_html=True,
+        )
 
         fcol1, fcol2, fcol3 = st.columns(3)
         with fcol1:
@@ -757,12 +806,15 @@ def _render_single_stock_results(
         if factor_corr is None:
             st.info("Factor correlation data not available.")
         else:
-            st.markdown("""<div class="explain-box">
+            st.markdown(
+                """<div class="explain-box">
                 <strong>Why This Matters:</strong> If your factors are highly correlated, your "multi-factor"
                 model is really just one bet wearing multiple hats. Ideal factor correlations are near zero
                 or slightly negative — meaning each factor provides independent information. Correlations
                 above ±0.7 mean two factors are essentially redundant.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
 
             corr_col1, corr_col2 = st.columns([1, 1])
             with corr_col1:
@@ -786,22 +838,31 @@ def _render_single_stock_results(
             worst_val = max_corr.loc[worst_pair]
 
             if abs(worst_val) > 0.7:
-                st.markdown(f"""<div class="explain-box-warn">
+                st.markdown(
+                    f"""<div class="explain-box-warn">
                     <strong>Warning — High correlation detected:</strong> {worst_pair[0]} × {worst_pair[1]}
                     has ρ = {worst_val:.3f}. These factors are providing overlapping information.
                     Consider removing one or orthogonalizing them.
-                </div>""", unsafe_allow_html=True)
+                </div>""",
+                    unsafe_allow_html=True,
+                )
             elif abs(worst_val) > 0.4:
-                st.markdown(f"""<div class="explain-box">
+                st.markdown(
+                    f"""<div class="explain-box">
                     <strong>Moderate correlation:</strong> {worst_pair[0]} × {worst_pair[1]}
                     has ρ = {worst_val:.3f}. Acceptable but not ideal — some information overlap exists.
-                </div>""", unsafe_allow_html=True)
+                </div>""",
+                    unsafe_allow_html=True,
+                )
             else:
-                st.markdown(f"""<div class="explain-box-purple">
+                st.markdown(
+                    f"""<div class="explain-box-purple">
                     <strong>PASS — Good factor independence:</strong> Maximum pairwise correlation is
                     ρ = {worst_val:.3f} ({worst_pair[0]} × {worst_pair[1]}).
                     Your factors are providing substantially independent signals.
-                </div>""", unsafe_allow_html=True)
+                </div>""",
+                    unsafe_allow_html=True,
+                )
 
     with tabs[6]:
         cost_sensitivity = res.get("cost_sensitivity")
@@ -810,21 +871,32 @@ def _render_single_stock_results(
         if cost_sensitivity is None or cost_sensitivity.empty:
             st.info("Cost sensitivity data not available.")
         else:
-            st.markdown("""<div class="explain-box">
+            st.markdown(
+                """<div class="explain-box">
                 <strong>What This Shows:</strong> Strategy Sharpe ratio and total return as a function
                 of round-trip transaction costs. The breakeven cost is where Sharpe hits zero — if your
                 real-world costs exceed this, the strategy destroys value. A strategy that breaks even
                 below 20 bps is fragile; above 50 bps is robust.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
 
             st.plotly_chart(plot_cost_sensitivity(cost_sensitivity, breakeven_cost), use_container_width=True)
 
-            be_cls = "metric-positive" if breakeven_cost > 30 else ("metric-neutral" if breakeven_cost > 15 else "metric-negative")
+            be_cls = (
+                "metric-positive"
+                if breakeven_cost > 30
+                else ("metric-neutral" if breakeven_cost > 15 else "metric-negative")
+            )
             be_text = f"{breakeven_cost:.0f} bps" if breakeven_cost < float("inf") else "∞ (always positive)"
             be_verdict = (
-                "Robust" if breakeven_cost > 50 else
-                "Acceptable" if breakeven_cost > 25 else
-                "Fragile" if breakeven_cost > 10 else "Not viable"
+                "Robust"
+                if breakeven_cost > 50
+                else "Acceptable"
+                if breakeven_cost > 25
+                else "Fragile"
+                if breakeven_cost > 10
+                else "Not viable"
             )
 
             cs1, cs2, cs3, cs4 = st.columns(4)
@@ -833,14 +905,22 @@ def _render_single_stock_results(
             with cs2:
                 zero_cost_sharpe = cost_sensitivity[cost_sensitivity["cost_bps"] == 0]["sharpe"].values
                 if len(zero_cost_sharpe) > 0:
-                    st.markdown(render_metric_card("Zero-Cost Sharpe", f"{zero_cost_sharpe[0]:.2f}", "metric-neutral"), unsafe_allow_html=True)
+                    st.markdown(
+                        render_metric_card("Zero-Cost Sharpe", f"{zero_cost_sharpe[0]:.2f}", "metric-neutral"),
+                        unsafe_allow_html=True,
+                    )
             with cs3:
                 st.markdown(render_metric_card("Verdict", be_verdict, be_cls), unsafe_allow_html=True)
             with cs4:
                 current_cost = slippage + commission
-                current_sharpe = cost_sensitivity[cost_sensitivity["cost_bps"].between(current_cost - 3, current_cost + 3)]["sharpe"].values
+                current_sharpe = cost_sensitivity[
+                    cost_sensitivity["cost_bps"].between(current_cost - 3, current_cost + 3)
+                ]["sharpe"].values
                 if len(current_sharpe) > 0:
-                    st.markdown(render_metric_card(f"Sharpe @ {current_cost}bps", f"{current_sharpe[0]:.2f}", "metric-neutral"), unsafe_allow_html=True)
+                    st.markdown(
+                        render_metric_card(f"Sharpe @ {current_cost}bps", f"{current_sharpe[0]:.2f}", "metric-neutral"),
+                        unsafe_allow_html=True,
+                    )
 
             st.markdown("##### Full Cost Schedule")
             st.dataframe(cost_sensitivity, use_container_width=True, hide_index=True)
@@ -857,20 +937,26 @@ def _render_single_stock_results(
     with tabs[7]:
         wf_results = res.get("wf_results")
         if wf_results is None:
-            st.markdown("""<div class="explain-box-warn">
+            st.markdown(
+                """<div class="explain-box-warn">
                 Walk-forward validation is disabled. Enable it in the sidebar to see out-of-sample
                 performance across multiple time folds. This is the most important test for determining
                 if your strategy has real predictive power vs. being overfit to historical data.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
         elif not wf_results["folds"]:
             st.warning("Not enough data for walk-forward validation. Try using a longer data period (5y).")
         else:
-            st.markdown("""<div class="explain-box-purple">
+            st.markdown(
+                """<div class="explain-box-purple">
                 <strong>Walk-Forward Validation:</strong> The data is split into rolling folds. For each fold,
                 the strategy is evaluated ONLY on the out-of-sample (unseen) portion. If OOS performance is
                 consistently positive, the strategy likely has real edge. If OOS results are erratic or negative,
                 in-sample results are likely overfit.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
 
             wf_fig = plot_walk_forward_results(wf_results)
             if wf_fig:
@@ -893,23 +979,36 @@ def _render_single_stock_results(
         perm_results = res.get("perm_results")
 
         if sig_results is None:
-            st.markdown("""<div class="explain-box-warn">
+            st.markdown(
+                """<div class="explain-box-warn">
                 Statistical significance tests are disabled. Enable them in the sidebar to check
                 if your Sharpe ratio and alpha are statistically different from zero.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
         else:
-            st.markdown("""<div class="explain-box-purple">
+            st.markdown(
+                """<div class="explain-box-purple">
                 <strong>Why This Matters:</strong> A positive Sharpe ratio doesn't mean you have alpha —
                 it could be noise. These tests quantify the probability that your results occurred by chance.
                 A p-value < 0.05 means there's less than a 5% chance the result is random.
-            </div>""", unsafe_allow_html=True)
+            </div>""",
+                unsafe_allow_html=True,
+            )
 
             st.markdown("##### Bootstrap Sharpe Ratio")
             sig_class = "stat-sig" if sig_results["is_significant"] else "stat-insig"
-            sig_text = "STATISTICALLY SIGNIFICANT (p < 0.05)" if sig_results["is_significant"] else "NOT SIGNIFICANT (p ≥ 0.05)"
+            sig_text = (
+                "STATISTICALLY SIGNIFICANT (p < 0.05)"
+                if sig_results["is_significant"]
+                else "NOT SIGNIFICANT (p ≥ 0.05)"
+            )
             sig_color = "#00e88f" if sig_results["is_significant"] else "#ff4757"
 
-            st.markdown(f'<div class="{sig_class}" style="color:{sig_color};">{sig_text} &nbsp;—&nbsp; p = {sig_results["p_value"]:.4f}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="{sig_class}" style="color:{sig_color};">{sig_text} &nbsp;—&nbsp; p = {sig_results["p_value"]:.4f}</div>',
+                unsafe_allow_html=True,
+            )
 
             bs1, bs2, bs3, bs4 = st.columns(4)
             bs1.metric("Bootstrap Mean Sharpe", f"{sig_results['sharpe_mean']:.3f}")
@@ -917,10 +1016,15 @@ def _render_single_stock_results(
             bs3.metric("95% CI Upper", f"{sig_results['ci_high']:.3f}")
             bs4.metric("p-value", f"{sig_results['p_value']:.4f}")
 
-            st.plotly_chart(plot_sharpe_bootstrap(
-                sig_results["distribution"], sig_results["ci_low"],
-                sig_results["ci_high"], sig_results["sharpe_mean"],
-            ), use_container_width=True)
+            st.plotly_chart(
+                plot_sharpe_bootstrap(
+                    sig_results["distribution"],
+                    sig_results["ci_low"],
+                    sig_results["ci_high"],
+                    sig_results["sharpe_mean"],
+                ),
+                use_container_width=True,
+            )
 
             if perm_results:
                 st.markdown("##### Permutation Test for Alpha")
@@ -928,7 +1032,10 @@ def _render_single_stock_results(
                 perm_text = "ALPHA IS SIGNIFICANT" if perm_results["is_significant"] else "ALPHA NOT SIGNIFICANT"
                 perm_color = "#00e88f" if perm_results["is_significant"] else "#ff4757"
 
-                st.markdown(f'<div class="{perm_class}" style="color:{perm_color};">{perm_text} &nbsp;—&nbsp; p = {perm_results["p_value"]:.4f} &nbsp;|&nbsp; Observed α = {perm_results["observed_alpha"]:+.3f}%</div>', unsafe_allow_html=True)
+                st.markdown(
+                    f'<div class="{perm_class}" style="color:{perm_color};">{perm_text} &nbsp;—&nbsp; p = {perm_results["p_value"]:.4f} &nbsp;|&nbsp; Observed α = {perm_results["observed_alpha"]:+.3f}%</div>',
+                    unsafe_allow_html=True,
+                )
 
     with tabs[9]:
         if bt["trades"]:
@@ -970,9 +1077,7 @@ def _render_single_stock_results(
                     {
                         "Exit Reason": rsn,
                         "Trades": len(grp),
-                        "Win Rate (%)": round(
-                            sum(1 for g in grp if g.get("pnl_pct", 0) > 0) / len(grp) * 100.0, 1
-                        ),
+                        "Win Rate (%)": round(sum(1 for g in grp if g.get("pnl_pct", 0) > 0) / len(grp) * 100.0, 1),
                         "Avg P&L (%)": round(float(np.mean([g.get("pnl_pct", 0) for g in grp])), 2),
                         "Avg Hold (bars)": round(float(np.mean([g.get("hold_days", 0) for g in grp])), 1),
                     }
@@ -1005,9 +1110,7 @@ def _render_single_stock_results(
             )
             dl1, dl2, _ = st.columns([1, 1, 2])
             strategy_tag = (
-                f"ma_{ctx['ma_fast']}_{ctx['ma_slow']}"
-                if ctx.get("ma_fast") and ctx.get("ma_slow")
-                else "single_stock"
+                f"ma_{ctx['ma_fast']}_{ctx['ma_slow']}" if ctx.get("ma_fast") and ctx.get("ma_slow") else "single_stock"
             )
             trades_csv_filename = build_trades_export_filename(
                 ticker,
@@ -1038,7 +1141,8 @@ def _render_single_stock_results(
             st.info("No trades were executed. Try adjusting the factor weights or MA periods.")
 
     with tabs[10]:
-        st.markdown("""
+        st.markdown(
+            """
         <div class="explain-box">
         <strong>Strategy Logic v2 — What Changed</strong><br><br>
 
@@ -1067,9 +1171,12 @@ def _render_single_stock_results(
         interval doesn't include zero, the strategy's edge is statistically significant at the 5% level.
         Permutation tests check whether alpha over buy-and-hold is real or random.
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
-        st.markdown("""
+        st.markdown(
+            """
         <div class="explain-box">
         <strong>New Metrics Explained</strong><br><br>
 
@@ -1079,7 +1186,9 @@ def _render_single_stock_results(
         <strong>Tail Ratio:</strong> 95th percentile gain ÷ 5th percentile loss. > 1 means positive skew.<br>
         <strong>Cost Drag:</strong> Total transaction costs as a percentage of starting capital.
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
     with tabs[11]:
         st.markdown("##### Stock & Sector News")
@@ -1117,15 +1226,18 @@ def _render_single_stock_results(
     sig_text = "BUY" if latest["signal"] == 1 else "HOLD / FLAT"
     sig_class = "signal-buy" if latest["signal"] == 1 else "signal-hold"
 
-    st.markdown(f"""
+    st.markdown(
+        f"""
     <div style="display:flex; align-items:center; gap:16px; margin-top:8px; flex-wrap:wrap;">
         <span style="font-family:'JetBrains Mono'; color:#6b6b80; font-size:0.8rem;">CURRENT SIGNAL →</span>
         <span class="{sig_class}">{sig_text}</span>
         <span style="color:#6b6b80; font-size:0.8rem;">
-            Score: {latest['signal_strength']:.2f} &nbsp;|&nbsp;
-            RSI: {latest['RSI']:.1f} &nbsp;|&nbsp;
-            Vol: {latest['volatility_20d']*100:.1f}% &nbsp;|&nbsp;
-            Regime: {latest['trend_regime'].upper()}
+            Score: {latest["signal_strength"]:.2f} &nbsp;|&nbsp;
+            RSI: {latest["RSI"]:.1f} &nbsp;|&nbsp;
+            Vol: {latest["volatility_20d"] * 100:.1f}% &nbsp;|&nbsp;
+            Regime: {latest["trend_regime"].upper()}
         </span>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )

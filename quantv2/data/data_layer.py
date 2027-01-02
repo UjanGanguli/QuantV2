@@ -21,16 +21,16 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-from quantv2.data.url_safety import safe_external_url
 from quantv2.core.log_safety import get_safe_logger
 from quantv2.core.log_safety import safe_log_value as _safe_log_value
-from quantv2.data.http_client import OutboundHTTPError, fetch_safe
 from quantv2.core.workload_limits import (
     WorkloadLimitError,
     validate_date_range,
     validate_series_rows,
     validate_ticker_count,
 )
+from quantv2.data.http_client import OutboundHTTPError, fetch_safe
+from quantv2.data.url_safety import safe_external_url
 
 logger = get_safe_logger(__name__)
 
@@ -313,7 +313,9 @@ def _fetch_multi_bundle(
                         failed_validation.add(t)
                         continue
                     if not all(col in t_frame.columns for col in REQUIRED_OHLCV_COLS):
-                        logger.warning("Batch frame for %s missing required OHLCV columns; falling back.", _safe_log_value(t))
+                        logger.warning(
+                            "Batch frame for %s missing required OHLCV columns; falling back.", _safe_log_value(t)
+                        )
                         continue
                     sub = _prepare_ohlcv(t_frame)
                     if not sub.empty:
@@ -421,7 +423,11 @@ def fetch_safe_provider_bytes(
         )
         return response.content
     except OutboundHTTPError as exc:
-        logger.warning("Outbound HTTP request blocked or failed for provider %s: %s", _safe_log_value(provider), _safe_log_value(exc))
+        logger.warning(
+            "Outbound HTTP request blocked or failed for provider %s: %s",
+            _safe_log_value(provider),
+            _safe_log_value(exc),
+        )
         return None
 
 
@@ -457,9 +463,7 @@ def _normalize_news_item(raw_item: dict, source_ticker: str, category: str) -> O
         publisher = str(raw_item.get("publisher") or content.get("publisher") or "Yahoo Finance").strip()
 
     raw_link = (
-        (content.get("clickThroughUrl") or {}).get("url")
-        if isinstance(content.get("clickThroughUrl"), dict)
-        else None
+        (content.get("clickThroughUrl") or {}).get("url") if isinstance(content.get("clickThroughUrl"), dict) else None
     )
     if not raw_link and isinstance(content.get("canonicalUrl"), dict):
         raw_link = content["canonicalUrl"].get("url")

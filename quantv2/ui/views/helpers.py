@@ -54,7 +54,11 @@ def dataframe_to_safe_csv_bytes(
         dtype = safe_df[col].dtype
         if not pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_datetime64_any_dtype(dtype):
             safe_df[col] = safe_df[col].map(sanitize_csv_cell)
-    if index and not pd.api.types.is_numeric_dtype(safe_df.index.dtype) and not pd.api.types.is_datetime64_any_dtype(safe_df.index.dtype):
+    if (
+        index
+        and not pd.api.types.is_numeric_dtype(safe_df.index.dtype)
+        and not pd.api.types.is_datetime64_any_dtype(safe_df.index.dtype)
+    ):
         safe_df.index = safe_df.index.map(sanitize_csv_cell)
     return safe_df.to_csv(index=index, index_label=index_label).encode("utf-8")
 
@@ -126,9 +130,7 @@ def render_metric_card(label: str, value: str, css_class: str = "") -> str:
 
 
 FACTOR_TOOLTIPS: dict[str, str] = {
-    "momentum": (
-        "Grades trend strength using moving-average crossover spread and MACD momentum convergence."
-    ),
+    "momentum": ("Grades trend strength using moving-average crossover spread and MACD momentum convergence."),
     "mean_reversion": (
         "Grades oversold pullback opportunities using RSI depth and lower Bollinger Band (%B) confirmation."
     ),
@@ -249,11 +251,8 @@ def render_accessible_image(
 def _relative_luminance(hex_color: str) -> float:
     """Compute WCAG 2.1 relative luminance for a 6-digit hex color."""
     cleaned = hex_color.lstrip("#")
-    channels = [int(cleaned[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
-    linear = [
-        c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-        for c in channels
-    ]
+    channels = [int(cleaned[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
 
@@ -287,9 +286,7 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 
 def _strip_control_chars(value: str) -> str:
     return "".join(
-        ch
-        for ch in value
-        if ord(ch) >= 0x20 and ord(ch) != 0x7F and not unicodedata.category(ch).startswith("C")
+        ch for ch in value if ord(ch) >= 0x20 and ord(ch) != 0x7F and not unicodedata.category(ch).startswith("C")
     )
 
 
@@ -320,11 +317,7 @@ def _split_filename_extension(
     last = parts[-1]
     if re.fullmatch(r"[A-Za-z0-9]{1,16}", last):
         ext_parts.append(last)
-        if (
-            len(parts) > 2
-            and len(last) <= 4
-            and re.fullmatch(r"[A-Za-z0-9]{1,4}", parts[-2])
-        ):
+        if len(parts) > 2 and len(last) <= 4 and re.fullmatch(r"[A-Za-z0-9]{1,4}", parts[-2]):
             ext_parts.insert(0, parts[-2])
 
     if not ext_parts:
@@ -398,14 +391,9 @@ def safe_filename(
     return candidate
 
 
-
 def empty_filter_guidance(active_filters=None, item_label="stocks"):
     """Return guidance for an empty filtered result set."""
-    filters = [
-        str(value).strip()
-        for value in (active_filters or [])
-        if value is not None and str(value).strip()
-    ]
+    filters = [str(value).strip() for value in (active_filters or []) if value is not None and str(value).strip()]
     if not filters:
         return (
             f"No {item_label} matched the current filters. "

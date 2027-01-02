@@ -21,8 +21,8 @@ from quantv2.core.quant_engine import (
     run_backtest,
     run_portfolio_backtest,
 )
-from tests.test_quant_engine import make_synthetic_ohlcv
 from quantv2.ui.views.single_stock import build_run_summary_text
+from tests.test_quant_engine import make_synthetic_ohlcv
 
 
 def test_rolling_median_traded_value_uses_only_prior_dates():
@@ -113,9 +113,7 @@ def test_uncapped_vs_capped_backtest_and_portfolio_capacity():
         universe[sym] = u_df
 
     port_uncapped = run_portfolio_backtest(universe, top_n=3, initial_capital=1_000_000.0)
-    port_capped = run_portfolio_backtest(
-        universe, top_n=3, initial_capital=1_000_000.0, max_participation_rate=0.05
-    )
+    port_capped = run_portfolio_backtest(universe, top_n=3, initial_capital=1_000_000.0, max_participation_rate=0.05)
     assert port_uncapped["liquidity_mode"] == "uncapped"
     assert port_capped["liquidity_mode"] == "capped"
     assert port_capped["clipped_trade_count"] >= 1

@@ -207,9 +207,7 @@ def validate_outbound_url(url: object, policy: ProviderHTTPPolicy, *, resolve_dn
 
     allowed_hosts = {h.lower() for h in policy.allowed_hosts}
     if hostname.lower() not in allowed_hosts:
-        raise OutboundHTTPPolicyError(
-            f"Host {hostname!r} is not allowlisted for provider {policy.name}."
-        )
+        raise OutboundHTTPPolicyError(f"Host {hostname!r} is not allowlisted for provider {policy.name}.")
 
     return candidate
 
@@ -252,9 +250,7 @@ def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
             except (TypeError, ValueError):
                 declared_len = -1
             if declared_len > max_bytes:
-                raise OutboundHTTPSizeError(
-                    f"Declared Content-Length {declared_len} exceeds limit {max_bytes} bytes."
-                )
+                raise OutboundHTTPSizeError(f"Declared Content-Length {declared_len} exceeds limit {max_bytes} bytes.")
 
     chunks: list[bytes] = []
     total = 0
@@ -338,7 +334,9 @@ def fetch_safe(
             continue
 
         elapsed_ms = (time.monotonic() - started) * 1000.0
-        logger.info("Outbound HTTP completed provider=%s status=%d elapsed_ms=%.1f", policy.name, status_code, elapsed_ms)
+        logger.info(
+            "Outbound HTTP completed provider=%s status=%d elapsed_ms=%.1f", policy.name, status_code, elapsed_ms
+        )
 
         if not (200 <= status_code < 300):
             raise OutboundHTTPStatusError(f"Provider {policy.name} returned HTTP {status_code}.")

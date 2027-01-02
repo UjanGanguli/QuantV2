@@ -6,7 +6,6 @@ from quantv2.data.data_layer import _safe_log_value
 
 import logging
 
-from quantv2.data.data_layer import _safe_log_value
 from quantv2.core.log_safety import (
     REDACTED,
     TRUNCATION_MARKER,

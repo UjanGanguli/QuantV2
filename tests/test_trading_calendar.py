@@ -19,7 +19,6 @@ from quantv2.core.quant_engine import (
     run_backtest,
     run_portfolio_backtest,
 )
-from tests.test_quant_engine import make_synthetic_ohlcv
 from quantv2.data.trading_calendar import (
     NSE_CALENDAR,
     ExchangeCalendar,
@@ -28,6 +27,7 @@ from quantv2.data.trading_calendar import (
     resolve_rebalance_date,
     sessions_per_year_for_range,
 )
+from tests.test_quant_engine import make_synthetic_ohlcv
 
 
 def test_rebalance_on_holiday_shifts_to_next_valid_session():
@@ -57,9 +57,7 @@ def test_annualization_uses_session_count_for_selected_range():
         exchange="TEST",
         source="Fixture",
         year_coverage=(2024, 2024),
-        holidays=frozenset(
-            d.date() for d in pd.bdate_range("2024-01-01", "2024-12-31")[::5]
-        ),
+        holidays=frozenset(d.date() for d in pd.bdate_range("2024-01-01", "2024-12-31")[::5]),
     )
     dates = pd.bdate_range("2024-01-01", "2024-12-31")
     ann_sessions, fallback = sessions_per_year_for_range(dates, calendar=custom_cal)
@@ -99,12 +97,14 @@ def test_missing_calendar_coverage_warns_and_falls_back_without_blocking():
 
 def test_audit_flags_holiday_rows_and_missing_sessions():
     # Include 2024-01-26 (holiday) and drop 2024-01-29 (valid session)
-    dates = pd.DatetimeIndex([
-        "2024-01-24",
-        "2024-01-25",
-        "2024-01-26",
-        "2024-01-30",
-    ])
+    dates = pd.DatetimeIndex(
+        [
+            "2024-01-24",
+            "2024-01-25",
+            "2024-01-26",
+            "2024-01-30",
+        ]
+    )
     audit = audit_price_dates(dates, calendar=NSE_CALENDAR)
     assert date(2024, 1, 26) in audit.holiday_rows
     assert date(2024, 1, 29) in audit.missing_sessions
