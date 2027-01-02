@@ -132,6 +132,24 @@ streamlit run app.py
 
 Access the interactive web dashboard at http://localhost:8501.
 
+### Configuration
+
+QuantEngine v2 runs with no configuration. It needs no API keys, tokens, or Streamlit secrets; market data comes from yfinance, which only needs internet access.
+
+The only settings the app reads are the five optional workload-limit variables below. They are read from the process environment, so export them before `streamlit run app.py` (or pass them to Docker with `-e` or `--env-file`). QuantEngine v2 does not load `.env` files itself. Copy [.env.example](.env.example) as a reference for the full list; real `.env` files are ignored by git.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `QUANTV2_MAX_TICKERS` | `25` | Most tickers in one analysis request |
+| `QUANTV2_MAX_WATCHLIST_ENTRIES` | `30` | Most entries in a watchlist |
+| `QUANTV2_MAX_PRESET_TICKERS` | `25` | Most tickers in a strategy preset |
+| `QUANTV2_MAX_DATE_RANGE_DAYS` | `3653` | Longest date range, in days |
+| `QUANTV2_MAX_SERIES_ROWS` | `5000` | Most rows in a price series |
+
+If a variable is unset, empty, not a whole number, or not positive, the built-in default is used. See [Workload Limits](#workload-limits) for details.
+
+Two more optional variables are used only by developer scripts: `BENCHMARK_BUDGET_SECONDS` (`scripts/benchmark_backtest.py`, default `30`) and `APP_URL` (`scripts/capture_screenshots.py`, default the public deployment). CI sets other variables such as `PR_TITLE` itself; they are not for local use.
+
 ### Verification Suite
 
 ```bash
