@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-import data_controls as data
+from quantv2.ui import data_controls as data
 
 
 def test_membership_reconciliation_and_ledger():

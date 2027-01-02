@@ -225,11 +225,11 @@ Platform port settings:
 QuantV2/
 ├── .github/                  # CI, Lint, and CodeQL workflows
 ├── tests/                    # Offline pytest test suite
-├── views/                    # Streamlit dashboard view modules
+├── quantv2/ui/views/                    # Streamlit dashboard view modules
 ├── app.py                    # Streamlit application entrypoint
-├── charts.py                 # Plotly interactive chart builders
-├── data_layer.py             # yfinance market data loader and caching
-├── quant_engine.py           # Core quantitative signal, risk, and backtest engine
+├── quantv2/ui/charts.py                 # Plotly interactive chart builders
+├── quantv2/data/data_layer.py             # yfinance market data loader and caching
+├── quantv2/core/quant_engine.py           # Core quantitative signal, risk, and backtest engine
 ├── pyproject.toml            # Ruff, pytest, and coverage configuration
 └── requirements.txt          # Runtime dependencies
 ```

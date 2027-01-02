@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from views.helpers import (
+from quantv2.ui.views.helpers import (
     FACTOR_TOOLTIPS,
 MIN_TRADING_DAYS_WARNING,
   contrast_ratio,
@@ -110,7 +110,7 @@ def test_render_accessible_image_informative_and_decorative():
 def test_repo_images_have_alt_text():
     repo_root = Path(__file__).resolve().parent.parent
     targets = [repo_root / "app.py", repo_root / "README.md"]
-    targets.extend((repo_root / "views").glob("*.py"))
+    targets.extend((repo_root / "quantv2" / "ui" / "views").glob("*.py"))
     targets.extend((repo_root / "docs").rglob("*.md"))
 
     img_tag_re = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
@@ -183,7 +183,7 @@ def test_empty_filter_guidance_general_and_specific():
 
 
 def test_render_news_cards_shows_empty_filter_guidance(monkeypatch):
-    from views import news
+    from quantv2.ui.views import news
 
     messages: list[str] = []
     monkeypatch.setattr(news.st, "info", lambda msg: messages.append(msg))
@@ -209,7 +209,7 @@ def test_render_news_cards_shows_empty_filter_guidance(monkeypatch):
     ],
 )
 def test_sanitize_csv_cell_neutralizes_risky_text_only(raw, expected):
-    from views.helpers import sanitize_csv_cell
+    from quantv2.ui.views.helpers import sanitize_csv_cell
 
     assert sanitize_csv_cell(raw) == expected
 
@@ -217,7 +217,7 @@ def test_sanitize_csv_cell_neutralizes_risky_text_only(raw, expected):
 def test_dataframe_to_safe_csv_bytes_preserves_numbers_and_guards_text():
     import pandas as pd
 
-    from views.helpers import dataframe_to_safe_csv_bytes
+    from quantv2.ui.views.helpers import dataframe_to_safe_csv_bytes
 
     df = pd.DataFrame(
         {
@@ -239,7 +239,7 @@ def test_format_data_freshness_present_and_missing():
 
     import pandas as pd
 
-    from views.helpers import format_data_freshness
+    from quantv2.ui.views.helpers import format_data_freshness
 
     df = pd.DataFrame(
         {"Close": [100.0, 101.0]},

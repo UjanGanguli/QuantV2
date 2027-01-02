@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-import portfolio_controls as portfolio
+from quantv2.ui import portfolio_controls as portfolio
 
 
 def test_risk_and_allocation():

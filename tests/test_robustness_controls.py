@@ -3,7 +3,7 @@
 
 import pytest
 
-import robustness_controls as robust
+from quantv2.ui import robustness_controls as robust
 
 
 def test_robustness_core():

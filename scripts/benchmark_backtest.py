@@ -24,7 +24,7 @@ def main() -> int:
     """Time feature computation on a larger synthetic frame."""
     from quickstart import synthetic_frame
 
-    from quant_engine import compute_features, generate_signals
+    from quantv2.core.quant_engine import compute_features, generate_signals
 
     budget = float(os.environ.get("BENCHMARK_BUDGET_SECONDS", DEFAULT_BUDGET_SECONDS))
     frame = synthetic_frame(5000)

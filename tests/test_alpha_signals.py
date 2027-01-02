@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-import alpha_signals as alpha
+from quantv2.core import alpha_signals as alpha
 
 
 def test_alpha_scores_are_bounded():

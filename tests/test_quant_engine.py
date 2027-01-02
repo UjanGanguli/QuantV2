@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant_engine import (
+from quantv2.core.quant_engine import (
     STOCK_SECTORS,
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,

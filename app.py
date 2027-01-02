@@ -20,20 +20,20 @@ from typing import Optional
 import pandas as pd
 import streamlit as st
 
-from data_layer import (
+from quantv2.core.quant_engine import (
+    STOCK_SECTORS,
+    STOCK_UNIVERSE,
+    UNIVERSE_PRESETS,
+    normalize_nse_ticker,
+)
+from quantv2.data.data_layer import (
     NEWS_CATEGORIES,
     fetch_category_news,
     fetch_data,
     fetch_multi,
     fetch_ticker_news,
 )
-from quant_engine import (
-    STOCK_SECTORS,
-    STOCK_UNIVERSE,
-    UNIVERSE_PRESETS,
-    normalize_nse_ticker,
-)
-from views import (
+from quantv2.ui.views import (
     FACTOR_TOOLTIPS,
     get_print_friendly_css,
     handle_cross_sectional_mode,
@@ -42,7 +42,7 @@ from views import (
     handle_single_stock_mode,
     safe_filename,
 )
-from views.glossary import GLOSSARY_CATEGORIES
+from quantv2.ui.views.glossary import GLOSSARY_CATEGORIES
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME

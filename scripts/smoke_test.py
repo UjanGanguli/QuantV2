@@ -15,7 +15,7 @@ def main() -> int:
     """Run features, signals and a small backtest on synthetic data."""
     from quickstart import synthetic_frame
 
-    from quant_engine import BacktestConfig, compute_features, generate_signals, run_backtest
+    from quantv2.core.quant_engine import BacktestConfig, compute_features, generate_signals, run_backtest
 
     frame = generate_signals(compute_features(synthetic_frame(400)))
     result = run_backtest(frame, BacktestConfig(mc_exit_sims=50))

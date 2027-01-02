@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from quant_engine import monte_carlo_cone
+from quantv2.core.quant_engine import monte_carlo_cone
 
 CHART_LAYOUT = dict(
     template="plotly_dark",

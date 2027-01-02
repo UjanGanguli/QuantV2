@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
-from data_layer import _safe_log_value
+from quantv2.data.data_layer import _safe_log_value
 
 
 def test_safe_log_value_removes_line_breaks_and_controls():
