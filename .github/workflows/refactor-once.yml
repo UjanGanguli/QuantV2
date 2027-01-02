@@ -1,7 +1,7 @@
 name: refactor-once
 on:
   push:
-      branches: [refactor/package-layout]
+      branches: [refactor/package-layout-v2]
 permissions:
   contents: write
 jobs:
@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refactor/package-layout
+          ref: refactor/package-layout-v2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -59,4 +59,4 @@ jobs:
           git rm -q .github/workflows/refactor-once.yml
           git add -A
           git commit -m 'refactor: organize modules into quantv2 package folders'
-          git push origin HEAD:refactor/package-layout
+          git push origin HEAD:refactor/package-layout-v2
