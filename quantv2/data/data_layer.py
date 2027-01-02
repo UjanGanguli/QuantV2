@@ -24,10 +24,7 @@ import yfinance as yf
 from quantv2.data.url_safety import safe_external_url
 from quantv2.core.log_safety import get_safe_logger
 from quantv2.core.log_safety import safe_log_value as _safe_log_value
-from quantv2.data.url_safety import safe_external_url
 from quantv2.data.http_client import OutboundHTTPError, fetch_safe
-from quantv2.data.url_safety import safe_external_url
-from url_safety import safe_external_url
 from quantv2.core.workload_limits import (
     WorkloadLimitError,
     validate_date_range,
