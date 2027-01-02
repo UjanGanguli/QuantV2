@@ -203,9 +203,10 @@ def fetch_data(
     auto_adjust: bool = True,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
 ) -> pd.DataFrame:
     """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
-    dl_kwargs = dict(interval="1d", auto_adjust=auto_adjust, progress=False)
+    dl_kwargs = dict(interval=interval, auto_adjust=auto_adjust, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
         dl_kwargs["end"] = end_date
@@ -240,6 +241,8 @@ def _fetch_multi_bundle(
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
 ) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
     """Fetch multi-ticker OHLCV data and per-ticker validation issues in one cached call."""
     data: Dict[str, pd.DataFrame] = {}
@@ -248,7 +251,7 @@ def _fetch_multi_bundle(
     if not tickers:
         return data, issues
 
-    dl_kwargs = dict(interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
+    dl_kwargs = dict(interval=interval, group_by="ticker", auto_adjust=auto_adjust, threads=True, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
         dl_kwargs["end"] = end_date
@@ -291,7 +294,14 @@ def _fetch_multi_bundle(
 
     for t in tickers:
         if t not in data and t not in failed_validation:
-            df = fetch_data(t, period, start_date=start_date, end_date=end_date)
+            df = fetch_data(
+                t,
+                period,
+                auto_adjust=auto_adjust,
+                start_date=start_date,
+                end_date=end_date,
+                interval=interval,
+            )
             err = df.attrs.get("validation_error")
             if err:
                 issues[t] = err
@@ -305,9 +315,18 @@ def fetch_multi(
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
 ) -> Dict[str, pd.DataFrame]:
     """Fetch OHLCV data for multiple tickers in a concurrent batch with per-ticker fallback."""
-    data, _ = _fetch_multi_bundle(tickers, period, start_date=start_date, end_date=end_date)
+    data, _ = _fetch_multi_bundle(
+        tickers,
+        period,
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+        auto_adjust=auto_adjust,
+    )
     return dict(data)
 
 
@@ -316,9 +335,18 @@ def fetch_multi_with_issues(
     period: str = "5y",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    interval: str = "1d",
+    auto_adjust: bool = True,
 ) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
     """Fetch multi-ticker OHLCV data along with per-ticker validation warning messages."""
-    data, issues = _fetch_multi_bundle(tickers, period, start_date=start_date, end_date=end_date)
+    data, issues = _fetch_multi_bundle(
+        tickers,
+        period,
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+        auto_adjust=auto_adjust,
+    )
     return dict(data), dict(issues)
 
 
