@@ -1,5 +1,7 @@
 name: refactor-once
-on: workflow_dispatch
+on:
+  push:
+      branches: [refactor/package-layout]
 permissions:
   contents: write
 jobs:
