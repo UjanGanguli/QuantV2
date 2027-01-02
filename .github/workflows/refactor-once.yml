@@ -43,7 +43,7 @@ jobs:
               t=re.sub(r'\bfrom views\.','from quantv2.ui.views.',t)
               t=re.sub(r'\bimport views\.','import quantv2.ui.views.',t); t=re.sub(r'\bfrom views import\b','from quantv2.ui.views import',t); t=re.sub(r'\bimport views\b','from quantv2.ui import views',t)
               t=t.replace('"views.','"quantv2.ui.views.').replace("'views.","'quantv2.ui.views.")
-              t=t.replace('`views/','`quantv2/ui/views/').replace(' views/',' quantv2/ui/views/'); t=t.replace('/"views"','/"quantv2"/"ui"/"views"')
+              t=t.replace('`views/','`quantv2/ui/views/').replace(' views/',' quantv2/ui/views/'); t=t.replace('/ "views"','/ "quantv2" / "ui" / "views"')
               if t!=o: f.write_text(t)
           pathlib.Path('conftest.py').write_text('# SPDX-FileCopyrightText: 2026 Ujan Ganguli'+chr(10)+'# SPDX-License-Identifier: MIT'+chr(10)); r=pathlib.Path('README.md'); t=r.read_text()
           if '## Project Structure' not in t:
