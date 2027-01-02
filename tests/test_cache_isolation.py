@@ -6,8 +6,9 @@
 import ast
 from pathlib import Path
 
-import data_layer
 import pandas as pd
+
+import quantv2.data.data_layer as data_layer
 
 
 def _sample_ohlcv(periods: int = 5, base_price: float = 100.0) -> pd.DataFrame:

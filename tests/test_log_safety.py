@@ -1,6 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Ujan Ganguli
 # SPDX-License-Identifier: MIT
-from quantv2.data.data_layer import _safe_log_value
 
 """Offline tests for log injection prevention, secret redaction, and truncation."""
 
@@ -13,6 +12,7 @@ from quantv2.core.log_safety import (
     get_safe_logger,
     safe_log_value,
 )
+from quantv2.data.data_layer import _safe_log_value
 
 
 def test_safe_log_value_removes_line_breaks_and_controls():

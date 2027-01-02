@@ -8,17 +8,6 @@ from datetime import datetime, timezone
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from charts import (
-    CHART_LAYOUT,
-    plot_drawdown,
-    plot_equity_curve,
-    plot_holdings_correlation,
-    plot_long_short_equity,
-    plot_ls_monthly_returns,
-    plot_monthly_returns,
-    plot_rolling_ic,
-    plot_rolling_risk,
-)
 
 from quantv2.core.quant_engine import (
     BENCHMARK_TICKER,
@@ -39,10 +28,19 @@ from quantv2.data.data_layer import (
     fetch_multi_with_issues,
     validate_ohlcv_bars,
 )
-from quantv2.data.data_layer import (
-    fetch_multi as _default_fetch_multi,
-)
+from quantv2.data.data_layer import fetch_multi as _default_fetch_multi
 from quantv2.data.trading_calendar import NSE_CALENDAR
+from quantv2.ui.charts import (
+    CHART_LAYOUT,
+    plot_drawdown,
+    plot_equity_curve,
+    plot_holdings_correlation,
+    plot_long_short_equity,
+    plot_ls_monthly_returns,
+    plot_monthly_returns,
+    plot_rolling_ic,
+    plot_rolling_risk,
+)
 from quantv2.ui.views.helpers import (
     FACTOR_TOOLTIPS,
     count_active_holdings,

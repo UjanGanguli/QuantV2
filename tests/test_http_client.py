@@ -236,7 +236,7 @@ def test_default_transport_always_sets_verify_true_and_disables_redirects():
 
 
 def test_data_layer_fetch_safe_provider_bytes_fails_safely():
-    import data_layer
+    import quantv2.data.data_layer as data_layer
 
     assert data_layer.fetch_safe_provider_bytes("yahoo_finance", "https://evil.example.com/bad") is None
     data = data_layer.fetch_safe_provider_bytes(

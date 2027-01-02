@@ -18,9 +18,12 @@ import pandas as pd
 from scipy import stats as sp_stats
 from scipy.optimize import minimize
 
+from quantv2.core.liquidity_capacity import (
+    apply_participation_cap,
+    compute_rolling_median_traded_value,
+    estimate_days_to_trade,
+)
 from quantv2.core.log_safety import get_safe_logger, safe_log_value
-
-logger = get_safe_logger(__name__)
 from quantv2.core.workload_limits import validate_series_rows, validate_ticker_count
 from quantv2.data.trading_calendar import (
     NSE_CALENDAR,
@@ -29,13 +32,9 @@ from quantv2.data.trading_calendar import (
     count_trading_sessions,
     resolve_rebalance_date,
     sessions_per_year_for_range,
-from quantv2.core.liquidity_capacity import (
-    apply_participation_cap,
-    compute_rolling_median_traded_value,
-    estimate_days_to_trade,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_safe_logger(__name__)
 
 
 # ------------------------------------------------------------------

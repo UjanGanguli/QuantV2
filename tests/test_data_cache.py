@@ -3,8 +3,9 @@
 
 """Offline tests for market data caching and cache key separation."""
 
-import data_layer
 import pandas as pd
+
+import quantv2.data.data_layer as data_layer
 
 
 def _sample_ohlcv(start: str = "2024-01-01", periods: int = 5, base_price: float = 100.0) -> pd.DataFrame:

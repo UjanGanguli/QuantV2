@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 import app
 from quantv2.core.quant_engine import STOCK_UNIVERSE
+from quantv2.core.workload_limits import get_workload_limits
 
 
 def _full_valid_preset() -> dict:
@@ -262,6 +263,18 @@ def test_sync_and_override_are_atomic_on_invalid_preset():
     assert "unknown_key" in mock_err.call_args.args[0]
     assert out == {"ma_fast": 20, "top_n": 5}
     assert initial_params == {"ma_fast": 20, "top_n": 5}
+
+
+def test_sync_rejects_over_limit_preset_without_mutating_state():
+    limit = get_workload_limits().max_preset_tickers
+    oversized_preset = {"cs_universe_tickers": [f"S{i}.NS" for i in range(limit + 1)]}
+    initial_state = {"w_top_n": 5}
+
+    with patch.object(app.st, "session_state", initial_state):
+        err = app.sync_preset_to_session_state(oversized_preset)
+
+    assert err is not None and "Too many symbols" in err
+    assert initial_state == {"w_top_n": 5}
 
 
 def test_apptest_invalid_preset_upload_shows_error_and_preserves_widgets():

@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-import data_layer
 import pandas as pd
 import pytest
 
+import quantv2.data.data_layer as data_layer
 from quantv2.core.quant_engine import BacktestConfig, run_backtest, run_portfolio_backtest
 from quantv2.core.workload_limits import (
     DEFAULT_WORKLOAD_LIMITS,
