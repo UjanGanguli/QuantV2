@@ -69,6 +69,7 @@ def _full_valid_preset() -> dict:
         "wf_folds": 5,
         "wf_train_pct": 0.7,
         "wf_objective": "sharpe",
+        "wf_window_mode": "rolling",
         "short_borrow_bps": 100.0,
         "run_sig_test": True,
     }
@@ -85,15 +86,21 @@ class _FakeUpload:
 
 def test_full_53_key_preset_validates_and_round_trips():
     preset = _full_valid_preset()
-    assert len(preset) == 53
+    assert len(preset) == 54
     assert set(preset.keys()) == set(app.PRESET_SCHEMA.keys())
     assert app.validate_preset(preset) is None
+
+    # Legacy presets created before wf_window_mode remain valid.
+    legacy = dict(preset)
+    legacy.pop("wf_window_mode")
+    assert app.validate_preset(legacy) is None
 
     fake_state: dict = {}
     with patch.object(app.st, "session_state", fake_state):
         err = app.sync_preset_to_session_state(preset)
 
     assert err is None
+    assert fake_state["w_wf_window_mode"] == "rolling"
     assert fake_state["w_mode"] == "Cross-Sectional"
     assert fake_state["w_selected_ticker"] == "RELIANCE.NS"
     assert fake_state["w_universe_preset"] == "All 20 NSE Large-Cap"
@@ -217,6 +224,7 @@ def test_validate_preset_rejects_non_dict_and_non_string_keys():
         ({"period": "10y"}, "period"),
         ({"execution_timing": "prev_close"}, "execution_timing"),
         ({"wf_objective": "sortino"}, "wf_objective"),
+        ({"wf_window_mode": "sliding"}, "wf_window_mode"),
         ({"selected_ticker": "BAD TICKER!"}, "selected_ticker"),
         ({"cs_universe_tickers": ["TCS.NS", ""]}, "cs_universe_tickers"),
         ({"cs_universe_tickers": ["TCS.NS", "<script>"]}, "cs_universe_tickers"),

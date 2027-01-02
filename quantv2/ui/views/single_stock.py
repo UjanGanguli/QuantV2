@@ -209,6 +209,7 @@ def handle_single_stock_mode(
     random_seed: int,
     wf_train_pct: float = 0.7,
     wf_objective: str = "sharpe",
+    wf_window_mode: str = "rolling",
 ) -> bool:
     """Execute Single-Stock backtest on run and render stored results.
 
@@ -356,13 +357,14 @@ def handle_single_stock_mode(
 
         wf_results = None
         if run_wf:
-            with st.spinner(f"Running {wf_folds}-fold walk-forward validation ({wf_objective})..."):
+            with st.spinner(f"Running {wf_folds}-fold {wf_window_mode} walk-forward validation ({wf_objective})..."):
                 wf_results = run_walk_forward(
                     signal_df,
                     config,
                     n_folds=wf_folds,
                     train_pct=wf_train_pct,
                     objective=wf_objective,
+                    window_mode=wf_window_mode,
                 )
 
         sig_results = None

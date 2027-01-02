@@ -880,11 +880,18 @@ def run_walk_forward(
     params_to_test: Optional[dict] = None,
     min_trades: int = 2,
     objective: str = "sharpe",
+    window_mode: str = "rolling",
 ) -> dict:
     """
-    Split data into rolling folds, optimize strategy exit/risk parameters on
-    each training slice, and evaluate the selected parameters out-of-sample.
+    Split data into rolling or expanding folds, optimize strategy exit/risk
+    parameters on each training slice, and evaluate the selected parameters
+    out-of-sample.
     """
+    if window_mode not in ("rolling", "expanding"):
+        raise ValueError(
+            f"Unsupported window_mode '{window_mode}'. Expected 'rolling' or 'expanding'."
+        )
+
     n = len(df)
     fold_size = n // max(n_folds, 1)
     results = []
@@ -900,14 +907,21 @@ def run_walk_forward(
     rsi_candidates = params_to_test.get("rsi_exit", [config.rsi_exit])
 
     for fold in range(n_folds):
-        start_idx = fold * fold_size
-        end_idx = min(start_idx + fold_size + config.lookback, n)
+        rolling_start = fold * fold_size
+        start_idx = 0 if window_mode == "expanding" else rolling_start
+        end_idx = min(rolling_start + fold_size + config.lookback, n)
 
         if end_idx - start_idx < 50:
             continue
 
         fold_data = df.iloc[start_idx:end_idx].copy()
-        split_idx = int(len(fold_data) * train_pct)
+        if window_mode == "expanding":
+            # Keep each test slice aligned with the rolling fold while growing
+            # the training slice from the initial bar.
+            fold_len = end_idx - rolling_start
+            split_idx = rolling_start + int(fold_len * train_pct)
+        else:
+            split_idx = int(len(fold_data) * train_pct)
 
         train_data = fold_data.iloc[:split_idx]
         test_data = fold_data.iloc[split_idx:]
@@ -1001,6 +1015,7 @@ def run_walk_forward(
         avg_sharpe = avg_return = avg_dd = sharpe_std = consistency = 0.0
 
     return {
+        "window_mode": window_mode,
         "folds": results,
         "oos_equities": oos_equities,
         "avg_oos_sharpe": round(avg_sharpe, 2),
