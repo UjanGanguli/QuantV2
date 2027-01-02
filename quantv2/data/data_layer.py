@@ -27,6 +27,13 @@ from quantv2.core.log_safety import safe_log_value as _safe_log_value
 from quantv2.data.url_safety import safe_external_url
 from quantv2.data.http_client import OutboundHTTPError, fetch_safe
 from quantv2.data.url_safety import safe_external_url
+from url_safety import safe_external_url
+from quantv2.core.workload_limits import (
+    WorkloadLimitError,
+    validate_date_range,
+    validate_series_rows,
+    validate_ticker_count,
+)
 
 logger = get_safe_logger(__name__)
 
@@ -220,6 +227,13 @@ def fetch_data(
     """Download OHLCV data from Yahoo Finance with corporate-action adjustment."""
     _ = (provider, schema_version)
     dl_kwargs = dict(interval=interval, auto_adjust=auto_adjust, progress=False)
+    try:
+        validate_date_range(start_date, end_date)
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected fetch_data for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
+
+    dl_kwargs = dict(interval="1d", auto_adjust=auto_adjust, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
         dl_kwargs["end"] = end_date
@@ -229,6 +243,11 @@ def fetch_data(
     df = yf.download(ticker, **dl_kwargs)
     if df.empty:
         return pd.DataFrame()
+    try:
+        validate_series_rows(df, ticker=_sanitize_ticker(ticker))
+    except WorkloadLimitError as exc:
+        logger.warning("Workload limit rejected series for %s: %s", _sanitize_ticker(ticker), _safe_log_value(exc))
+        return _empty_ohlcv_with_error(str(exc))
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     if df.columns.duplicated().any():
@@ -268,6 +287,10 @@ def _fetch_multi_bundle(
         return data, issues
 
     dl_kwargs = dict(interval=interval, group_by="ticker", auto_adjust=auto_adjust, threads=True, progress=False)
+    validate_ticker_count(tickers, context="multi-ticker fetch")
+    validate_date_range(start_date, end_date)
+
+    dl_kwargs = dict(interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
     if start_date and end_date:
         dl_kwargs["start"] = start_date
         dl_kwargs["end"] = end_date

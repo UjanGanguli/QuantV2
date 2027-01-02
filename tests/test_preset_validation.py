@@ -12,7 +12,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import app
-from quant_engine import STOCK_UNIVERSE
+from quantv2.core.quant_engine import STOCK_UNIVERSE
 
 
 def _full_valid_preset() -> dict:

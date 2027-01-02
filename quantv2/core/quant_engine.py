@@ -21,6 +21,9 @@ from scipy.optimize import minimize
 from quantv2.core.log_safety import get_safe_logger, safe_log_value
 
 logger = get_safe_logger(__name__)
+from quantv2.core.workload_limits import validate_series_rows, validate_ticker_count
+
+logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------
@@ -469,6 +472,7 @@ def run_backtest(df: pd.DataFrame, config: BacktestConfig) -> dict:
     Run single-asset event-driven backtest with vol-targeted sizing,
     realistic execution costs, stop-loss controls, and next-bar execution.
     """
+    validate_series_rows(df)
     capital = float(config.initial_capital)
     position = 0.0
     entry_price = 0.0
@@ -1826,6 +1830,10 @@ def run_portfolio_backtest(
     `equal_weight`, `inverse_vol`, `signal_weighted`, `min_variance`, and `risk_parity`,
     with optional portfolio volatility targeting and universe regime exposure scaling.
     """
+    if universe_data:
+        validate_ticker_count(list(universe_data.keys()), context="portfolio backtest")
+        for sym, frame in universe_data.items():
+            validate_series_rows(frame, ticker=sym)
     processed = (
         preprocessed_universe
         if preprocessed_universe is not None

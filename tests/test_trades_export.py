@@ -8,7 +8,7 @@ import io
 
 import pandas as pd
 
-from views.helpers import dataframe_to_safe_csv_bytes
+from quantv2.ui.views.helpers import dataframe_to_safe_csv_bytes
 from quantv2.ui.views.single_stock import (
     TRADES_CSV_HELP,
     TRADES_EXPORT_COLUMNS,

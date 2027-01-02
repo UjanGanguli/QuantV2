@@ -219,6 +219,18 @@ Platform port settings:
 - **Fly.io:** Set `internal_port = 8501` under `[http_service]` in `fly.toml`.
 - **Google Cloud Run:** Deploy with `--port 8501`.
 
+### Workload Limits
+
+To keep memory and CPU usage predictable, `workload_limits.py` enforces default upper bounds before data is fetched or backtested:
+
+- `max_tickers_per_request`: `25` (`QUANTV2_MAX_TICKERS`)
+- `max_watchlist_entries`: `30` (`QUANTV2_MAX_WATCHLIST_ENTRIES`)
+- `max_preset_tickers`: `25` (`QUANTV2_MAX_PRESET_TICKERS`)
+- `max_date_range_days`: `3653` (~10 years, `QUANTV2_MAX_DATE_RANGE_DAYS`)
+- `max_series_rows`: `5000` (`QUANTV2_MAX_SERIES_ROWS`)
+
+Override any limit by setting the corresponding positive-integer environment variable before launching Streamlit.
+
 ## Project Structure
 
 ```text

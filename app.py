@@ -36,7 +36,7 @@ from quantv2.data.data_layer import (
 )
 from quantv2.ui.views import (
 from quantv2.core.log_safety import get_safe_logger, safe_log_value
-from quant_engine import (
+from quantv2.core.quant_engine import (
     STOCK_SECTORS,
     STOCK_UNIVERSE,
     UNIVERSE_PRESETS,
@@ -54,6 +54,8 @@ from views import (
 from quantv2.ui.views.glossary import GLOSSARY_CATEGORIES
 
 logger = get_safe_logger(__name__)
+from quantv2.ui.views.glossary import GLOSSARY_CATEGORIES
+from quantv2.core.workload_limits import WorkloadLimitError, validate_preset_workload
 
 # ══════════════════════════════════════════════════════════════════
 # PAGE CONFIG & THEME
@@ -376,6 +378,15 @@ def _on_universe_preset_change():
 
 _VALID_QUERY_TICKER_RE = re.compile(r"^[A-Z0-9&._^-]{1,24}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+def sync_preset_to_session_state(preset: dict) -> None:
+    """Sync validated preset fields into Streamlit sidebar widget state before rendering."""
+    if not isinstance(preset, dict):
+        return
+    try:
+        validate_preset_workload(preset)
+    except WorkloadLimitError as exc:
+        st.session_state["_preset_error_v2"] = str(exc)
+        return
 
 MODE_OPTIONS = ("Single Stock", "Cross-Sectional", "Market News", "Finance Glossary")
 BENCHMARK_OPTIONS = ("Buy & Hold (Stock)", "Nifty 50 (^NSEI)")
