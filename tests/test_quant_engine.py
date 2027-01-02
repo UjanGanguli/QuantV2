@@ -268,6 +268,42 @@ def test_walk_forward_and_factor_correlations():
     assert len(corr["rolling"]) == 3
 
 
+def test_walk_forward_expanding_window_grows_monotonically():
+    raw = make_synthetic_ohlcv(n_days=600, drift=0.0006, seed=123)
+    df = generate_signals(detect_regime(compute_features(raw)))
+    cfg = BacktestConfig(initial_capital=100_000.0, lookback=40, mc_exit_sims=50, random_seed=42)
+    params = {"exit_mc_threshold": [1.00, 1.01], "rsi_exit": [70]}
+
+    wf_default = run_walk_forward(df, cfg, n_folds=4, train_pct=0.7, params_to_test=params)
+    wf_rolling = run_walk_forward(df, cfg, n_folds=4, train_pct=0.7, params_to_test=params, window_mode="rolling")
+    wf_expanding = run_walk_forward(
+        df, cfg, n_folds=4, train_pct=0.7, params_to_test=params, window_mode="expanding"
+    )
+
+    assert wf_default["window_mode"] == "rolling"
+    assert wf_default["folds"] == wf_rolling["folds"]
+    assert wf_expanding["window_mode"] == "expanding"
+    assert len(wf_expanding["folds"]) >= 3
+    assert len(wf_expanding["folds"]) == len(wf_rolling["folds"])
+
+    train_starts = [f["train_start"] for f in wf_expanding["folds"]]
+    assert len(set(train_starts)) == 1
+    assert train_starts[0] == df.index[0].strftime("%Y-%m-%d")
+
+    train_lengths = [
+        len(df.loc[f["train_start"] : f["train_end"]]) for f in wf_expanding["folds"]
+    ]
+    assert all(earlier < later for earlier, later in zip(train_lengths, train_lengths[1:]))
+
+    for exp_fold, roll_fold in zip(wf_expanding["folds"], wf_rolling["folds"]):
+        assert exp_fold["train_end"] < exp_fold["test_start"]
+        assert exp_fold["test_start"] == roll_fold["test_start"]
+        assert exp_fold["test_end"] == roll_fold["test_end"]
+
+    with pytest.raises(ValueError, match="window_mode"):
+        run_walk_forward(df, cfg, n_folds=3, window_mode="sliding")
+
+
 def test_cross_sectional_pipeline():
     tickers = list(STOCK_UNIVERSE.keys())[:8]
     universe = {

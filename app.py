@@ -377,6 +377,7 @@ PORT_METHOD_OPTIONS = ("inverse_vol", "equal_weight", "signal_weighted", "min_va
 PERIOD_OPTIONS = ("1y", "2y", "5y")
 EXECUTION_TIMING_OPTIONS = ("next_open", "next_close", "same_close")
 WF_OBJECTIVE_OPTIONS = ("sharpe", "calmar", "total_return")
+WF_WINDOW_MODE_OPTIONS = ("rolling", "expanding")
 
 PRESET_SCHEMA: dict[str, tuple] = {
     "mode": ("enum", MODE_OPTIONS),
@@ -430,6 +431,7 @@ PRESET_SCHEMA: dict[str, tuple] = {
     "wf_folds": ("int", 3, 8),
     "wf_train_pct": ("pct", 50.0, 85.0),
     "wf_objective": ("enum", WF_OBJECTIVE_OPTIONS),
+    "wf_window_mode": ("enum", WF_WINDOW_MODE_OPTIONS),
     "short_borrow_bps": ("float", 0.0, 500.0),
     "run_sig_test": ("bool",),
 }
@@ -688,6 +690,8 @@ def sync_preset_to_session_state(preset: dict) -> Optional[str]:
         st.session_state["w_wf_train_pct_num"] = _clamp_int(round(pct / 5.0) * 5, 50, 85)
     if "wf_objective" in preset:
         st.session_state["w_wf_objective"] = preset["wf_objective"]
+    if "wf_window_mode" in preset:
+        st.session_state["w_wf_window_mode"] = preset["wf_window_mode"]
     if "short_borrow_bps" in preset:
         st.session_state["w_short_borrow_bps"] = _clamp_int(round(float(preset["short_borrow_bps"]) / 25.0) * 25, 0, 500)
     if "run_sig_test" in preset:
@@ -747,6 +751,7 @@ def _apply_preset_overrides(params: dict, preset: Optional[dict]) -> dict:
         ("wf_folds", int),
         ("wf_train_pct", float),
         ("wf_objective", str),
+        ("wf_window_mode", str),
         ("short_borrow_bps", float),
     ):
         if key in preset and preset[key] is not None:
@@ -1221,10 +1226,17 @@ def main():
                     wf_objective = st.selectbox(
                         "Optimize Metric", list(WF_OBJECTIVE_OPTIONS), key="w_wf_objective",
                     )
+                    wf_window_mode = st.selectbox(
+                        "Window Mode",
+                        list(WF_WINDOW_MODE_OPTIONS),
+                        key="w_wf_window_mode",
+                        help="Rolling uses a fixed-size moving window; expanding grows the training slice from the initial bar.",
+                    )
                 else:
                     wf_folds = int(st.session_state.get("w_wf_folds", 5))
                     wf_train_pct = st.session_state.get("w_wf_train_pct_num", 70) / 100.0
                     wf_objective = str(st.session_state.get("w_wf_objective", "sharpe"))
+                    wf_window_mode = str(st.session_state.get("w_wf_window_mode", "rolling"))
 
                 run_sig_test = st.toggle(
                     "Statistical Significance Tests", value=True, key="w_run_sig_test",
@@ -1314,6 +1326,7 @@ def main():
                     "wf_folds": int(wf_folds),
                     "wf_train_pct": float(wf_train_pct),
                     "wf_objective": wf_objective,
+                    "wf_window_mode": wf_window_mode,
                     "short_borrow_bps": float(short_borrow_bps),
                     "run_sig_test": bool(run_sig_test),
                 }
@@ -1476,6 +1489,7 @@ def main():
             wf_folds=wf_folds,
             wf_train_pct=wf_train_pct,
             wf_objective=wf_objective,
+            wf_window_mode=wf_window_mode,
             run_sig_test=run_sig_test,
             benchmark_choice=benchmark_choice,
             slippage=slippage,
