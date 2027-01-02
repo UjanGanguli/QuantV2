@@ -30,7 +30,7 @@ jobs:
           if not v.exists(): v.write_text('# SPDX-FileCopyrightText: 2026 Ujan Ganguli'+chr(10)+'# SPDX-License-Identifier: MIT'+chr(10))
           exts={'.py','.md','.yml','.yaml','.toml','.txt','.sh','.json','.cfg'}
           for f in pathlib.Path('.').rglob('*'):
-              if '.git' in f.parts or not f.is_file() or f.suffix not in exts: continue
+              if '.git' in f.parts or '.github' in f.parts or not f.is_file() or f.suffix not in exts: continue
               if f.name=='refactor-once.yml': continue
               t=f.read_text(errors='ignore'); o=t
               for m,p in mods.items():
@@ -56,7 +56,7 @@ jobs:
         run: |
           git config user.name github-actions
           git config user.email github-actions@github.com
-          git rm -q .github/workflows/refactor-once.yml
+          true
           git add -A
           git commit -m 'refactor: organize modules into quantv2 package folders'
           git push origin HEAD:refactor/package-layout-v2
