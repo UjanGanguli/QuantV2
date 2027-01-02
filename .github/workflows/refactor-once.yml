@@ -51,7 +51,7 @@ jobs:
               r.write_text(t)
           PY
       - run: ruff check --fix . && ruff check .
-      - run: pytest -q
+      - run: touch conftest.py && pytest -q
       - name: Commit refactor and remove this workflow
         run: |
           git config user.name github-actions
