@@ -3,7 +3,7 @@
 
 import pytest
 
-import overlay_controls as overlay
+from quantv2.ui import overlay_controls as overlay
 
 
 def test_overlay_core():

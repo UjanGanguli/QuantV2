@@ -3,7 +3,7 @@
 
 import pytest
 
-import validation_controls as validation
+from quantv2.ui import validation_controls as validation
 
 
 def test_purged_and_combinatorial_splits():

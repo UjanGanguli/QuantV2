@@ -10,7 +10,7 @@ from typing import Dict, List
 import pandas as pd
 import streamlit as st
 
-from views.helpers import dataframe_to_safe_csv_bytes, render_metric_card, safe_filename
+from quantv2.ui.views.helpers import dataframe_to_safe_csv_bytes, render_metric_card, safe_filename
 
 GLOSSARY_CATEGORIES: List[str] = [
     "All Topics",

@@ -11,9 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import data_layer
+from quantv2.data import data_layer
+from quantv2.ui.views import cross_sectional, single_stock
 from tests.test_quant_engine import make_synthetic_ohlcv
-from views import cross_sectional, single_stock
 
 
 def _make_small_bars(n: int = 5, start: str = "2026-01-05") -> pd.DataFrame:

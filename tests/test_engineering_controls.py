@@ -3,7 +3,7 @@
 
 import pytest
 
-import engineering_controls as engineering
+from quantv2.ui import engineering_controls as engineering
 
 
 def test_packages_models_property_golden_mutation():

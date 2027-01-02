@@ -68,7 +68,7 @@ jobs:
           EOF
 
       - name: Compile check
-        run: python -m compileall -q app.py charts.py data_layer.py quant_engine.py views scripts tests
+        run: python -m compileall -q app.py conftest.py quantv2 scripts tests
 
       - name: Run unit tests with coverage
         run: >-

@@ -3,7 +3,7 @@
 
 import pytest
 
-import product_controls as product
+from quantv2.ui import product_controls as product
 
 
 def test_comparison_explainability_scenario_alerts():

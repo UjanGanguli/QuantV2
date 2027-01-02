@@ -32,7 +32,7 @@ def synthetic_frame(rows: int = 300):
 
 def main() -> int:
     """Compute features and signals, then print the latest row."""
-    from quant_engine import compute_features, generate_signals
+    from quantv2.core.quant_engine import compute_features, generate_signals
 
     result = generate_signals(compute_features(synthetic_frame()))
     if result.empty or "signal" not in result.columns:
